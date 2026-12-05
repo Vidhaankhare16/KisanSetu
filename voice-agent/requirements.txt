@@ -1,4 +1,6 @@
-livekit-agents[google]~=1.6
+livekit-agents[google]==1.6.4
+livekit-plugins-google==1.6.4
+google-genai==2.10.0
 livekit-plugins-noise-cancellation~=0.2
 livekit-api~=1.0
 python-dotenv~=1.0

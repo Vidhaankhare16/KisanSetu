@@ -29,7 +29,7 @@ The app has one numbered step bar and a **Next** button on every page. **Talk to
 | `kisansetu-planner` | season simulator repo | Step 1, shown inside the platform. |
 | `kisan-voice` | `voice-agent/` | LiveKit worker running Kisan Mitra on the Gemini Live model. Browser conversations load the FPO's records (and the selected member's) from `GET /api/voice/context`. The same agent powers the phone line, built and tested on a real Indian number, answering in about 4.7 s. |
 
-- **AI:** Gemini 3 Flash on Vertex AI (text, insights, translation, alert drafting); Gemini Live for voice.
+- **AI:** Gemini 3 Flash on Vertex AI (text, insights, translation, alert drafting); Gemini Live (`gemini-live-2.5-flash-native-audio`) on Vertex AI for voice.
 - **Ledger contracts** (`chain/contracts`): `OilseedValueChain` (8-stage supply chain, role bitmap, commit–reveal AI scores), `FarmerCreditNFT` (ERC-721 credit profile), `EntitlementRegistry` (scheme approval anchors). Only hashes go on-chain. `cd chain && npx hardhat test` runs the 16 contract tests.
 - **Data:** `src/data/malihabad.json`, built by `scripts/import_malihabad.py` (identifiers such as phone, PAN, GSTIN and account numbers are removed at import). App state (applications, SMS inbox) lives in `.data/` by default, or Firestore with `DATA_STORE=firestore`.
 
