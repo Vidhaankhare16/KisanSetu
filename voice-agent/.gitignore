@@ -8,3 +8,8 @@ __pycache__/
 *.log.*
 call_metrics/
 KMS/
+# telephony setup (contains numbers and SIP details)
+SOFTPHONE.md
+setup_softphone_trunk.py
+setup_voicelink.py
+sip_probe.py

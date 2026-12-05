@@ -8,6 +8,7 @@ import { getJSON, postJSON, patchJSON } from "@/lib/client";
 import { LANG_LABELS, type Farmer, type Application } from "@/lib/types";
 import { evaluateSchemes, profileFromFarmer } from "@/lib/schemes";
 import { Card, Badge, Button, Stat } from "@/components/ui";
+import { LedgerBadge, ledgerNote } from "@/components/LedgerBadge";
 
 interface Fpo { id: string; name: string; district: string; staff: string }
 type AppWithFarmer = Application & { farmer: Farmer | null };
@@ -62,11 +63,11 @@ export default function GovPage() {
   async function approveApplication(app: AppWithFarmer, notify: "sms" | "call") {
     setBusy(`${app.id}-${notify}`);
     try {
-      const res = await patchJSON<{ ok: boolean; delivery: string }>("/api/applications", { id: app.id, notify });
+      const res = await patchJSON<{ ok: boolean; delivery: string; ledger?: Application["ledger"] }>("/api/applications", { id: app.id, notify });
       flash(
         notify === "sms"
-          ? `✓ ${app.schemeName} approved for ${app.farmer?.name}. SMS delivered — check the 📱 inbox on the Farmer dashboard.`
-          : `✓ ${app.schemeName} approved for ${app.farmer?.name}. Voice call: ${res.delivery}.`,
+          ? `✓ ${app.schemeName} approved for ${app.farmer?.name}. SMS delivered — check the 📱 inbox on the Farmer dashboard.${ledgerNote(res.ledger)}`
+          : `✓ ${app.schemeName} approved for ${app.farmer?.name}. Voice call: ${res.delivery}.${ledgerNote(res.ledger)}`,
       );
       refresh();
     } finally {
@@ -80,13 +81,13 @@ export default function GovPage() {
       const { application } = await postJSON<{ application: Application }>("/api/applications", {
         farmerId: farmer.id, schemeId, appliedBy: "gov", fpoId: farmer.fpoId, reason,
       });
-      const res = await patchJSON<{ ok: boolean; delivery: string }>("/api/applications", {
+      const res = await patchJSON<{ ok: boolean; delivery: string; ledger?: Application["ledger"] }>("/api/applications", {
         id: application.id, notify,
       });
       flash(
         notify === "sms"
-          ? `✓ Approved for ${farmer.name}. SMS delivered — visible in the Farmer dashboard's 📱 inbox.`
-          : `✓ Approved for ${farmer.name}. Voice call: ${res.delivery}.`,
+          ? `✓ Approved for ${farmer.name}. SMS delivered — visible in the Farmer dashboard's 📱 inbox.${ledgerNote(res.ledger)}`
+          : `✓ Approved for ${farmer.name}. Voice call: ${res.delivery}.${ledgerNote(res.ledger)}`,
       );
       refresh();
     } finally {
@@ -202,13 +203,13 @@ export default function GovPage() {
                       {([
                         ["📍 Location", `${farmer.village}, ${farmer.district}`],
                         ["🤝 FPO organisation", fpoName],
-                        ["📞 Phone", farmer.phone],
+                        farmer.memberId ? ["🆔 Member ID", farmer.memberId] : ["📞 Phone", farmer.phone],
                         ["🌾 Land", `${farmer.landAcres} acres`],
                         ["🪨 Soil · water", `${farmer.soilType} · ${farmer.waterSource}`],
                         ["🌱 Crops", farmer.crops.join(", ")],
                         ["🗣️ Language", LANG_LABELS[farmer.lang]],
                         ["🏷️ Category", (farmer.category ?? "general").toUpperCase()],
-                        ["💧 Groundwater depth", `${farmer.groundwaterDepthM} m`],
+                        ["💧 Irrigation", farmer.irrigation ?? (farmer.groundwaterDepthM != null ? `${farmer.groundwaterDepthM} m groundwater` : farmer.waterSource)],
                       ] as const).map(([label, value]) => (
                         <div key={label}>
                           <div className="text-[11px] font-medium uppercase tracking-wide text-muted">{label}</div>
@@ -279,6 +280,7 @@ export default function GovPage() {
                 <span className="text-muted">·</span>
                 <span>{a.schemeName}</span>
                 {a.notifiedVia && <Badge tone="blue">notified via {a.notifiedVia}</Badge>}
+                <LedgerBadge ledger={a.ledger} />
                 <span className="ml-auto text-xs text-muted">
                   {a.approvedAt ? new Date(a.approvedAt).toLocaleString("en-IN") : ""}
                 </span>

@@ -1,6 +1,10 @@
-// Server-side data access helpers over Firestore.
+// Server-side data access helpers.
+// Member farmers, the FPO and the district come from the Malihabad registers
+// (src/lib/malihabad.ts); farmers who self-register by app or phone, plus all
+// live activity (queries, applications, SMS), live in the document store.
 import "server-only";
 import { db, COL } from "./firestore";
+import { DATA, FPO_ID, toFarmer, LUCKNOW } from "./malihabad";
 import type { Farmer, Query, District } from "./types";
 
 async function all<T>(col: string): Promise<T[]> {
@@ -8,10 +12,28 @@ async function all<T>(col: string): Promise<T[]> {
   return snap.docs.map((d) => ({ id: d.id, ...d.data() }) as T);
 }
 
-export const getFarmers = () => all<Farmer>(COL.farmers);
-export const getDistricts = () => all<District>(COL.districts);
+const MEMBERS: Farmer[] = DATA.members.map(toFarmer);
+const MEMBER_BY_ID = new Map(MEMBERS.map((f) => [f.id, f]));
+
+export async function getFarmers(): Promise<Farmer[]> {
+  const registered = await all<Farmer>(COL.farmers).catch(() => []);
+  return [...MEMBERS, ...registered.filter((f) => !MEMBER_BY_ID.has(f.id))];
+}
+
+export async function getDistricts(): Promise<District[]> {
+  const stored = await all<District>(COL.districts).catch(() => []);
+  return [LUCKNOW, ...stored.filter((d) => d.name !== LUCKNOW.name)];
+}
+
+export async function getFpos() {
+  const stored = await all<{ id: string; name: string; district: string; staff: string }>(COL.fpos).catch(() => []);
+  const own = { id: FPO_ID, name: String(DATA.fpo.shortName), district: String(DATA.fpo.district), staff: `CEO ${DATA.fpo.ceo}` };
+  return [own, ...stored.filter((f) => f.id !== FPO_ID)];
+}
 
 export async function getFarmer(id: string): Promise<Farmer | null> {
+  const member = MEMBER_BY_ID.get(id);
+  if (member) return member;
   const d = await db.collection(COL.farmers).doc(id).get();
   return d.exists ? ({ id: d.id, ...d.data() } as Farmer) : null;
 }
@@ -24,10 +46,7 @@ export async function getFarmerByPhone(phone: string): Promise<Farmer | null> {
 }
 
 export async function getDistrictByName(name: string): Promise<District | null> {
-  const snap = await db.collection(COL.districts).where("name", "==", name).limit(1).get();
-  if (snap.empty) return null;
-  const d = snap.docs[0];
-  return { id: d.id, ...d.data() } as District;
+  return (await getDistricts()).find((d) => d.name === name) ?? null;
 }
 
 export async function getQueriesForFarmer(farmerId: string): Promise<Query[]> {

@@ -9,3 +9,10 @@ voice-agent
 npm-debug.log*
 .env*
 !.env.example
+# local state, secrets and chain build output
+.data
+web-env.yaml
+*.log
+chain/node_modules
+chain/artifacts
+chain/cache

@@ -226,7 +226,10 @@ export function profileFromFarmer(f: {
   category?: "general" | "sc" | "st";
   gender?: "male" | "female";
   district?: string;
+  eligibility?: EligibilityProfile;
 }): EligibilityProfile {
+  // FPO members carry a profile built from their land, crop and credit registers.
+  if (f.eligibility) return f.eligibility;
   const landAcres = f.landAcres ?? 0;
   const farmerType = landAcres <= 0 ? "landless" : landAcres <= 2.5 ? "marginal" : landAcres <= 5 ? "small" : "large";
   const oilseedGrower = (f.crops ?? []).some((c) =>

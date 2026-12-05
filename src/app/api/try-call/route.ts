@@ -3,7 +3,7 @@ import { dispatchCall } from "@/lib/notify";
 
 // Judge-facing demo: enter your own number and hear exactly the advisory call a
 // farmer receives when a government official approves a scheme — including the
-// Rythu Seva Kendra follow-up. No Firestore writes: this is a sandboxed preview,
+// Krishi Vigyan Kendra follow-up. No Firestore writes: this is a sandboxed preview,
 // and like all telephony it degrades to log-only until VOICE_AGENT_URL is set.
 export async function POST(req: NextRequest) {
   const { phone } = (await req.json()) as { phone?: string };
@@ -24,8 +24,8 @@ export async function POST(req: NextRequest) {
       "The agriculture department has approved your application for the drip irrigation subsidy " +
       "under PMKSY Per Drop More Crop — the government covers most of the cost of installing a " +
       "drip system on your field, which saves water and typically raises yield. " +
-      "Next step: the Village Agriculture Assistant at your Rythu Seva Kendra will contact you " +
-      "to schedule the field verification — just keep your pattadar passbook and Aadhaar ready. " +
+      "Next step: the Kisan Sahayak from your block agriculture office will contact you " +
+      "to schedule the field verification — just keep your khatauni (land record) and Aadhaar ready. " +
       "Important: this is a free government service. Never pay any agent or middleman for this " +
       "subsidy, and never share your OTP or bank details with anyone who calls about it.",
   });

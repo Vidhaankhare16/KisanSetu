@@ -38,6 +38,19 @@ def validate_phone(phone: str) -> str:
     return normalized
 
 
+def dial_target(phone: str) -> str:
+    """Carrier dial string for an E.164 number.
+
+    Voicelink routes outbound by TECH PREFIX: its documented dial string is
+    SIP/45454 91 <10-digit>@trunk, so a plain "+919876543210" is refused. Prefixing
+    is opt-in via VOICELINK_TECH_PREFIX; carriers that don't use one (Vobiz did not)
+    leave it unset and get the number through untouched.
+    """
+    if not TECH_PREFIX:
+        return phone
+    return f"{TECH_PREFIX}{phone.lstrip('+')}"
+
+
 async def dispatch_and_dial(room: str, meta: dict, phone: str, identity: str) -> None:
     """Dispatch the agent and dial via SIP, with one retry on transient LiveKit errors."""
     last_err: Exception | None = None
@@ -52,7 +65,7 @@ async def dispatch_and_dial(room: str, meta: dict, phone: str, identity: str) ->
                 dispatched = True
             await lkapi.sip.create_sip_participant(api.CreateSIPParticipantRequest(
                 sip_trunk_id=SIP_OUTBOUND_TRUNK_ID,
-                sip_call_to=phone,
+                sip_call_to=dial_target(phone),
                 room_name=room,
                 participant_identity=identity,
                 wait_until_answered=False,
@@ -68,6 +81,7 @@ async def dispatch_and_dial(room: str, meta: dict, phone: str, identity: str) ->
 load_dotenv()
 
 SIP_OUTBOUND_TRUNK_ID = os.environ.get("SIP_OUTBOUND_TRUNK_ID", "")
+TECH_PREFIX = os.environ.get("VOICELINK_TECH_PREFIX", "").strip()
 AGENT_NAME = os.environ.get("AGENT_NAME", "kisan-voice")
 NOTIFY_SECRET = os.environ.get("NOTIFY_SECRET", "")
 

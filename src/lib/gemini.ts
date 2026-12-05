@@ -1,4 +1,6 @@
-// Gemini via Vertex AI + ADC (no API key to manage). Server-side only.
+// Gemini, server-side only.
+// GEMINI_API_KEY set -> Gemini Developer API (key from Google AI Studio).
+// Otherwise          -> Vertex AI with Application Default Credentials.
 import "server-only";
 import { GoogleGenAI, Type } from "@google/genai";
 
@@ -6,7 +8,10 @@ const project = process.env.GOOGLE_CLOUD_PROJECT || "causal-galaxy-415009";
 const location = process.env.VERTEX_LOCATION || "us-central1";
 export const MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
 
-export const ai = new GoogleGenAI({ vertexai: true, project, location });
+const apiKey = process.env.GEMINI_API_KEY;
+export const ai = apiKey
+  ? new GoogleGenAI({ apiKey })
+  : new GoogleGenAI({ vertexai: true, project, location });
 export { Type };
 
 /** Plain-text generation with a system instruction. */

@@ -1,7 +1,7 @@
 "use client";
-// Browser-simulated SMS inbox, rendered like a phone. Polls /api/sms so a
-// message "sent" from the FPO or Government dashboard shows up here within a
-// few seconds — the demo's stand-in for a real SMS gateway.
+// The farmer's SMS inbox, rendered like a phone. Polls /api/sms so a message
+// sent from the FPO or Government dashboard shows up here within a few seconds;
+// /api/sms also relays it through the SMS gateway when a number is on record.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getJSON } from "@/lib/client";
 import type { Farmer, SmsMessage } from "@/lib/types";
@@ -67,7 +67,7 @@ export function SmsInbox({ farmer }: { farmer: Farmer }) {
             <div className="flex items-center gap-2 bg-neutral-800 px-4 py-2 text-white">
               <span>📱</span>
               <div className="text-sm font-semibold">{t("sms.messages")}</div>
-              <div className="ml-auto text-[10px] opacity-70">{farmer.phone}</div>
+              <div className="ml-auto text-[10px] opacity-70">{farmer.phone || farmer.id}</div>
               <button onClick={() => setOpen(false)} className="ml-2 text-white/80 hover:text-white">✕</button>
             </div>
             <div className="flex-1 space-y-3 overflow-y-auto p-3">

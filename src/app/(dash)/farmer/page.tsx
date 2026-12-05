@@ -31,9 +31,14 @@ export default function FarmerPage() {
   useEffect(() => {
     getJSON<{ farmers: Farmer[] }>("/api/farmers").then(({ farmers }) => {
       setFarmers(farmers);
+      // ?id=MAF-0109 (links from the FPO alerts/ledger pages) wins over the saved choice.
+      const fromUrl = new URLSearchParams(window.location.search).get("id");
       const saved = localStorage.getItem(LS_KEY);
-      const initial = farmers.find((f) => f.id === saved) ?? farmers[0];
-      if (initial) setActiveId(initial.id);
+      const initial = farmers.find((f) => f.id === fromUrl) ?? farmers.find((f) => f.id === saved) ?? farmers[0];
+      if (initial) {
+        setActiveId(initial.id);
+        if (fromUrl === initial.id) localStorage.setItem(LS_KEY, initial.id);
+      }
     });
   }, []);
 

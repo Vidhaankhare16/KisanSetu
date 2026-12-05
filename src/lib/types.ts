@@ -1,6 +1,8 @@
 // Shared domain types for KisanSetu.
 // Roles are demo-switchable (no auth); everything keys off phone number as identity.
 
+import type { EligibilityProfile } from "./schemes";
+
 export type Role = "farmer" | "fpo" | "government";
 
 export type Lang = "en" | "hi" | "te" | "ta" | "kn" | "mr";
@@ -26,7 +28,7 @@ export interface Farmer {
   landAcres: number;
   soilType: SoilType;
   waterSource: WaterSource;
-  groundwaterDepthM: number;
+  groundwaterDepthM?: number;
   crops: string[];
   lang: Lang;
   fpoId: string;
@@ -35,6 +37,13 @@ export interface Farmer {
   // Used by the scheme-eligibility checker (optional — defaults applied).
   category?: "general" | "sc" | "st";
   gender?: "male" | "female";
+  // FPO members: eligibility profile built from the FPO's registers, plus register details.
+  eligibility?: EligibilityProfile;
+  memberId?: string;
+  block?: string;
+  landHa?: number;
+  irrigation?: string;
+  soilLabel?: string;
 }
 
 export type QueryChannel = "voice" | "photo" | "chat" | "phone";
@@ -121,9 +130,9 @@ export interface District {
   name: string;
   state: string;
   soilProfile: string;
-  ndviIndex: number; // 0..1 pre-computed "satellite" vegetation index
-  rainfallForecast: { day: string; mm: number }[]; // 7-day IMD-style forecast
-  groundwaterTrend: "falling" | "stable" | "rising";
+  ndviIndex?: number; // 0..1 pre-computed "satellite" vegetation index
+  rainfallForecast?: { day: string; mm: number }[]; // 7-day IMD-style forecast
+  groundwaterTrend?: "falling" | "stable" | "rising";
   lat?: number; // for the live weather widget (Open-Meteo)
   lon?: number;
 }
@@ -189,6 +198,16 @@ export interface Application {
   createdAt: number;
   approvedAt?: number;
   notifiedVia?: "sms" | "call";
+  // Approval anchored on the ledger (EntitlementRegistry). Values come from the
+  // transaction receipt; status "queued" means the node was unreachable.
+  ledger?: {
+    status: "anchored" | "queued";
+    txHash?: string;
+    block?: number;
+    gasUsed?: string;
+    anchoredAt?: number;
+    reason?: string;
+  };
 }
 
 // ---------------------------------------------------------------------------

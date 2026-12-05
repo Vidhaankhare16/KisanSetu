@@ -1,17 +1,23 @@
-// Firestore Admin SDK, server-side only. Uses Application Default Credentials
-// (gcloud auth application-default login) locally, and the Cloud Run service
-// account in production. No client-side Firebase, no auth — this is a demo.
+// Document database, server-side only.
+// DATA_STORE=firestore -> Firestore Admin SDK with Application Default
+// Credentials (Cloud Run service account in production).
+// Anything else (the default) -> the local store in ./store.ts, which keeps
+// the whole platform running on one machine.
 import "server-only";
 import { getApps, initializeApp, applicationDefault } from "firebase-admin/app";
-import { getFirestore } from "firebase-admin/firestore";
+import { getFirestore, type Firestore } from "firebase-admin/firestore";
+import { localDb } from "./store";
 
-const projectId = process.env.GOOGLE_CLOUD_PROJECT || "causal-galaxy-415009";
+export const USE_FIRESTORE = process.env.DATA_STORE === "firestore";
 
-if (!getApps().length) {
-  initializeApp({ credential: applicationDefault(), projectId });
+function firestore(): Firestore {
+  const projectId = process.env.GOOGLE_CLOUD_PROJECT || "causal-galaxy-415009";
+  if (!getApps().length) initializeApp({ credential: applicationDefault(), projectId });
+  return getFirestore();
 }
 
-export const db = getFirestore();
+// The local store implements the subset of the Firestore API used here.
+export const db: Firestore = USE_FIRESTORE ? firestore() : (localDb as unknown as Firestore);
 
 // Collection name constants keep string typos out of the codebase.
 export const COL = {

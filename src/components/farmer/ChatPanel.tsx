@@ -21,6 +21,14 @@ export function ChatPanel({ farmer, lang }: { farmer: Farmer; lang: Lang }) {
   const [input, setInput] = useState("");
   const [attachment, setAttachment] = useState<ImagePayload | null>(null);
   const [busy, setBusy] = useState(false);
+  const [facts, setFacts] = useState<string[]>([]);
+  useEffect(() => {
+    if (!farmer.memberId) return;
+    fetch(`/api/personalize?memberId=${farmer.memberId}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { facts?: string[] } | null) => setFacts(d?.facts ?? []))
+      .catch(() => {});
+  }, [farmer.memberId]);
   const fileRef = useRef<HTMLInputElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -96,7 +104,10 @@ export function ChatPanel({ farmer, lang }: { farmer: Farmer; lang: Lang }) {
 
   return (
     <div
-      className="flex h-[calc(100dvh-17rem)] min-h-[420px] flex-col"
+      // Fill the viewport below the header + tab bar so the composer pins to the
+      // bottom (Gemini-style) and only the message list scrolls — no dead gap on
+      // desktop, no page-level scroll. Tuned per breakpoint to the app chrome.
+      className="flex h-[calc(100dvh-18rem)] min-h-[360px] flex-col sm:h-[calc(100dvh-15rem)]"
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => { e.preventDefault(); e.dataTransfer.files?.[0] && attach(e.dataTransfer.files[0]); }}
     >
@@ -112,6 +123,16 @@ export function ChatPanel({ farmer, lang }: { farmer: Farmer; lang: Lang }) {
               <p className="mx-auto mt-2 max-w-md text-sm text-muted sm:text-base">
                 {t("chat.emptySub")}
               </p>
+              {facts.length > 0 && (
+                <div className="mx-auto mt-4 max-w-xl">
+                  <div className="text-[11px] font-medium uppercase tracking-wide text-muted">Kisan Mitra is using your FPO records</div>
+                  <div className="mt-1.5 flex flex-wrap justify-center gap-1.5">
+                    {facts.map((f) => (
+                      <span key={f} className="rounded-full bg-primary-soft px-2.5 py-0.5 text-xs text-primary-dark">{f}</span>
+                    ))}
+                  </div>
+                </div>
+              )}
               <div className="mx-auto mt-6 grid max-w-xl gap-2 sm:grid-cols-2">
                 {SUGGESTIONS.map((s) => (
                   <button key={s} onClick={() => send(s)}

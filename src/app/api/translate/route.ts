@@ -24,7 +24,7 @@ export async function POST(req: NextRequest) {
   const prompt =
     `Translate each string below into ${LANG_LABELS[lang]} for a farmer-facing agriculture app.\n` +
     `Rules: keep numbers, units, emoji and punctuation; keep proper nouns (people, villages, ` +
-    `districts) and official scheme names (e.g. PM-KISAN, Rythu Bharosa) recognizable — ` +
+    `districts) and official scheme names (e.g. PM-KISAN, PMFBY) recognizable — ` +
     `transliterate them only if natural. Return exactly ${clean.length} translations, same order.\n\n` +
     clean.map((t, i) => `${i + 1}. ${t}`).join("\n");
 

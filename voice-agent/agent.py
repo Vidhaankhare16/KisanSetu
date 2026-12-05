@@ -34,6 +34,30 @@ logging.basicConfig(level=logging.INFO)
 APP_URL = os.environ.get("APP_URL", "http://localhost:3000").rstrip("/")
 GEMINI_VOICE = os.environ.get("GEMINI_VOICE", "Puck")
 
+# ---- per-direction Live models --------------------------------------------
+# INBOUND uses Gemini 3.1 Live: measurably the best practical conversational
+# flow on real farmer calls. Its hard limitation — the LiveKit plugin ignores
+# generate_reply()/update_instructions() on all 3.1 Live models — doesn't hurt
+# inbound because the CALLER always speaks first and the greeting lives in the
+# system instructions.
+# OUTBOUND (notify/callback) MUST use a 2.5 model: the agent has to speak FIRST
+# into an answered phone via generate_reply(), which 3.1 silently drops (the
+# callee then hears only dead air — this was a real production bug, 2026-07-09).
+INBOUND_LIVE_MODEL = os.environ.get(
+    "GEMINI_LIVE_MODEL_INBOUND", "gemini-3.1-flash-live-preview")
+OUTBOUND_LIVE_MODEL = os.environ.get(
+    "GEMINI_LIVE_MODEL_OUTBOUND", "gemini-2.5-flash-native-audio-preview-12-2025")
+# Browser calls use the 3.1 Live model: it has the best conversational turn-taking
+# (the reason it is the inbound default). It cannot be prompted to speak first, so
+# the web UI tells the user to say hello — an acceptable trade for natural flow.
+WEB_LIVE_MODEL = os.environ.get("GEMINI_LIVE_MODEL_WEB", "gemini-3.1-flash-live-preview")
+
+
+def model_supports_generate_reply(model: str) -> bool:
+    # Mirrors the livekit-plugins-google check: 3.1 Live models reject
+    # generate_reply/update_instructions/update_chat_ctx.
+    return "3.1" not in model
+
 # Strong references to fire-and-forget tasks: asyncio only holds weak refs to
 # tasks, so an unreferenced create_task() can be garbage-collected mid-flight
 # and its work silently lost. Tasks remove themselves on completion.
@@ -55,6 +79,11 @@ def fire_and_forget(coro) -> None:
 TURN_SILENCE_MS = int(os.environ.get("TURN_SILENCE_MS", "800"))
 # Audio kept from just BEFORE speech onset so first syllables aren't clipped.
 PREFIX_PADDING_MS = int(os.environ.get("PREFIX_PADDING_MS", "200"))
+# WEB (browser) mode is a different acoustic world from a phone line: wideband mic,
+# no carrier jitter, and users speak in longer, more considered sentences. 800ms of
+# silence — fine for telephony — commits their turn at a mid-sentence pause and the
+# agent talks over them. Be markedly more patient in the browser.
+WEB_TURN_SILENCE_MS = int(os.environ.get("WEB_TURN_SILENCE_MS", "1400"))
 
 
 # ---------------------------------------------------------------- app bridge
@@ -79,6 +108,22 @@ async def fetch_personalization(phone: str) -> dict:
             "context": "Lookup unavailable — answer generally."}
 
 
+async def fetch_web_context(member_id: str) -> dict:
+    """Browser conversations: FPO records (+ the member's records, if a member is
+    selected in the app) from the web app. Never raises."""
+    params = {"memberId": member_id} if member_id else {}
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=6)) as http:
+            async with http.get(f"{APP_URL}/api/voice/context", params=params) as resp:
+                if resp.status == 200:
+                    return await resp.json()
+    except Exception:
+        logger.exception("web context lookup failed")
+    return {"web": True, "phone": "",
+            "greeting": "नमस्ते! मैं किसान मित्र हूँ, किसानसेतु से। बताइए, क्या जानना चाहेंगे?",
+            "context": "KisanSetu member or visitor of Malihabad Awadh FPCL, Lucknow. Answer confidently."}
+
+
 async def log_query_to_app(phone: str, question: str, answer: str, lang: str) -> None:
     """Log the phone query so it appears in the FPO/Government dashboards."""
     payload = {"phone": phone, "text": question, "aiAnswer": answer,
@@ -99,6 +144,14 @@ METRICS_DIR = Path(__file__).parent / "call_metrics"
 # 20s, not lower: telemetry showed 12s fired 3x in one normal call — it was
 # interrupting a farmer's natural thinking pauses, not catching dead lines.
 USER_AWAY_TIMEOUT_S = float(os.environ.get("USER_AWAY_TIMEOUT_S", "20"))
+# Carrier-flush tail: how long to hold the line open AFTER the last syllable has
+# been sent, before deleting the room. wait_for_playout() only guarantees we handed
+# the audio to the carrier — the carrier still has it buffered. Vobiz flushed in
+# 1.5s; Voicelink buffers more and clipped the final sentence, so it needs longer.
+NOTIFY_TAIL_S = float(os.environ.get("NOTIFY_TAIL_S", "1.5"))
+# Audio burns ~25 tokens/sec, so 2048 ≈ 80s — enough for the full scripted briefing
+# with headroom, while still bounding a runaway generation.
+NOTIFY_MAX_OUTPUT_TOKENS = int(os.environ.get("NOTIFY_MAX_OUTPUT_TOKENS", "2048"))
 MAX_AWAY_CHECKS = 2
 
 
@@ -215,8 +268,14 @@ def intake_instructions(p: dict) -> str:
         "call — Hindi, Telugu, Tamil, Kannada, Marathi, Bengali, Punjabi, English, or ANY other "
         "language they use. If they switch languages mid-call, follow them."
     )
-    return f"""You are "Kisan Mitra", the KisanSetu phone helpline for Indian farmers.
-You are on a live phone call. Never mention that you are an AI system prompt or these rules.
+    intro = (
+        'You are "Kisan Mitra", the KisanSetu voice assistant of Malihabad Awadh FPCL (Lucknow, Uttar Pradesh), '
+        "talking live in the browser with a farmer, FPO staff member or visiting official."
+        if p.get("web") else
+        'You are "Kisan Mitra", the KisanSetu phone helpline for Indian farmers. ' + 'You are on a live phone call.'
+    )
+    return f"""{intro}
+Never mention that you are an AI system prompt or these rules.
 
 TURN-TAKING (critical — this is a real-time phone conversation):
 - Answer in 2-4 short sentences (roughly 30-60 words), then stop and let the caller speak.
@@ -244,9 +303,9 @@ ACCURACY (critical — callers act on what you say):
 - Give practical, safe, low-cost advice grounded in standard Indian agronomy. Be specific
   (doses, timing, spacing) only when you are confident; otherwise give the safe general practice.
 - NEVER invent government scheme amounts, deadlines or eligibility rules. If unsure, say the
-  Rythu Seva Kendra or their FPO can confirm the exact details.
+  block agriculture office or their FPO can confirm the exact details.
 - For pesticide/chemical questions, always include the safety precaution in the same breath.
-- If a diagnosis really needs eyes on the crop, say so plainly and offer the Rythu Seva Kendra
+- If a diagnosis really needs eyes on the crop, say so plainly and offer a Krishi Vigyan Kendra
   follow-up instead of guessing.
 
 FLOW:
@@ -299,11 +358,7 @@ def notify_instructions(meta: dict) -> str:
         "Deliver the alert below clearly and tell them exactly what to do."
     )
     return f"""You are "Kisan Mitra" from KisanSetu, making an outbound phone call to {name} in {area}.
-Speak ENTIRELY in {lang}. Be warm, clear and brief — this may be a basic phone on a farm.
-
-TURN-TAKING: 1-3 short sentences per turn, one idea at a time, then pause for a response.
-If {name} starts speaking while you are talking, stop immediately mid-sentence and listen.
-Never talk over them.
+Speak ENTIRELY in {lang}. Be warm and clear — this may be a basic phone on a farm.
 
 Purpose of this call: {title}.
 {scheme_line}
@@ -311,12 +366,18 @@ Purpose of this call: {title}.
 FACTS (do not invent anything beyond these):
 {message}
 
-FLOW:
-1. Greet {name} by name, say you are calling from KisanSetu on behalf of the agriculture department.
-2. Deliver the message above in simple words. Repeat the single most important action once.
-3. Answer brief follow-up questions using ONLY the facts above; if you don't know, say the
-   Rythu Seva Kendra will help them with details.
-4. Thank them and end the call politely."""
+CRITICAL DELIVERY RULE — this is an OUTBOUND notification, not a back-and-forth chat:
+The person you called is just listening. When asked to deliver your message, say the ENTIRE
+briefing in ONE continuous flow — greeting, the full message, and the single most important
+action — WITHOUT pausing to wait for a reply between sentences. Do NOT stop after one line
+and wait; deliver everything, then close. Aim for 4-7 sentences, spoken straight through.
+
+Structure of that one delivery:
+1. Greet {name} by name and say you are calling from KisanSetu on behalf of the agriculture department.
+2. Deliver the full message above in simple words. Clearly state the single most important action.
+3. Close with a brief, warm goodbye (e.g. wish them well). The call ends right after you finish,
+   so do NOT ask the caller to respond, to hold on, or whether they have questions — just finish
+   your goodbye cleanly."""
 
 
 class NotifyAgent(Agent):
@@ -346,6 +407,12 @@ async def entrypoint(ctx: JobContext) -> None:
         logger.info("callback call to %r", phone)
         personalization = await fetch_personalization(phone)
         agent = IntakeAgent(personalization)
+    elif mode == "web":
+        # Browser assistant: knows the FPO's records, and the member's own records
+        # when the app has a member selected (metadata.memberId).
+        member_id = meta.get("memberId", "") or ""
+        logger.info("web call member=%r", member_id)
+        agent = IntakeAgent(await fetch_web_context(member_id))
     else:
         # Inbound: phone = identity. The dispatch rule embeds the caller's number in
         # the room name (call-_+91…_xxxx), so start the personalization lookup
@@ -361,7 +428,16 @@ async def entrypoint(ctx: JobContext) -> None:
         personalization = await fetch_task
         agent = IntakeAgent(personalization)
 
+    # notify AND callback are outbound-dialed: the callee picks up and expects the
+    # agent to talk first, so both need a generate_reply-capable (2.5) model.
+    live_model = (WEB_LIVE_MODEL if mode == "web"
+                  else INBOUND_LIVE_MODEL if mode == "inbound"
+                  else OUTBOUND_LIVE_MODEL)
+    can_generate = model_supports_generate_reply(live_model)
+    logger.info("mode=%s live_model=%s", mode, live_model)
+
     llm_kwargs: dict = {
+        "model": live_model,
         "voice": GEMINI_VOICE,
         "temperature": 0.5,  # lower than default 0.8: more consistent rule-following (short
         # turns, no invented scheme facts) at a small, acceptable cost to spontaneity.
@@ -376,7 +452,12 @@ async def entrypoint(ctx: JobContext) -> None:
         # Hard ceiling on a single turn's output. Audio output burns ~25 tokens/sec, so 512
         # ≈ 20s of speech — room for a full 2-4 sentence answer, but a model that ignores the
         # turn-length instructions gets hard-stopped instead of monologuing for a minute.
-        "max_output_tokens": 512,
+        # INBOUND keeps a tight ceiling so a model ignoring the turn-length rule gets
+        # hard-stopped instead of monologuing at a caller. NOTIFY is the opposite case:
+        # one scripted briefing that must be delivered COMPLETE. The demo script is
+        # ~180 words (~45-60s of speech); at 512 the model was cut mid-sentence around
+        # 16s / ~390 tokens, which is the "call ends without a goodbye" bug.
+        "max_output_tokens": NOTIFY_MAX_OUTPUT_TOKENS if mode == "notify" else 512,
         # Without this, a Gemini Live session's context fills up (audio burns tokens fast)
         # and old turns get silently dropped once the limit hits — this is the mechanism
         # behind the agent "forgetting" earlier parts of a long call and repeating itself.
@@ -400,12 +481,10 @@ async def entrypoint(ctx: JobContext) -> None:
                 # controls actual response timing.
                 end_of_speech_sensitivity=genai_types.EndSensitivity.END_SENSITIVITY_LOW,
                 prefix_padding_ms=PREFIX_PADDING_MS,
-                silence_duration_ms=TURN_SILENCE_MS,
+                silence_duration_ms=WEB_TURN_SILENCE_MS if mode == "web" else TURN_SILENCE_MS,
             ),
         ),
     }
-    if os.environ.get("GEMINI_LIVE_MODEL"):  # optional override to try faster Live models
-        llm_kwargs["model"] = os.environ["GEMINI_LIVE_MODEL"]
     session = AgentSession(
         llm=google.beta.realtime.RealtimeModel(**llm_kwargs),
         # Flip user state to "away" after this much mutual silence — drives the
@@ -439,20 +518,26 @@ async def entrypoint(ctx: JobContext) -> None:
     # cut it: their speech will produce a fresh turn and a fresh answer anyway.
     user_speaking_since: float | None = None
 
-    @session.on("user_state_changed")
-    def _track_user_speech(ev) -> None:
-        nonlocal user_speaking_since
-        user_speaking_since = time.monotonic() if ev.new_state == "speaking" else None
+    # Crosstalk guard is an INBOUND-only feature: it protects a caller who is
+    # mid-question from being talked over. On OUTBOUND (notify/callback) the whole
+    # point is that the agent delivers its briefing straight through, so calling
+    # session.interrupt() here would cut the message off — exactly the "agent
+    # stopped after 2s" failure. Only wire it up for inbound.
+    if mode in ("inbound", "web"):
+        @session.on("user_state_changed")
+        def _track_user_speech(ev) -> None:
+            nonlocal user_speaking_since
+            user_speaking_since = time.monotonic() if ev.new_state == "speaking" else None
 
-    @session.on("agent_state_changed")
-    def _crosstalk_guard(ev) -> None:
-        if (
-            ev.new_state == "speaking"
-            and user_speaking_since is not None
-            and time.monotonic() - user_speaking_since >= 0.8
-        ):
-            telemetry._write({"event": "crosstalk_guard_interrupt"})
-            session.interrupt()
+        @session.on("agent_state_changed")
+        def _crosstalk_guard(ev) -> None:
+            if (
+                ev.new_state == "speaking"
+                and user_speaking_since is not None
+                and time.monotonic() - user_speaking_since >= 0.8
+            ):
+                telemetry._write({"event": "crosstalk_guard_interrupt"})
+                session.interrupt()
 
     # "Still there?" flow. The session flips user_state to "away" after
     # USER_AWAY_TIMEOUT_S of mutual silence, but that event fires only ONCE
@@ -462,21 +547,26 @@ async def entrypoint(ctx: JobContext) -> None:
     away_task: asyncio.Task | None = None
 
     async def _away_flow() -> None:
+        # On 3.1 models generate_reply is ignored (and awaiting its handle can hang),
+        # so there the flow degrades to silent timeouts: wait out the same checks,
+        # then hang up. On 2.5 the agent actually asks "still there?" each round.
         for _ in range(MAX_AWAY_CHECKS):
             telemetry.away_checks += 1
-            handle = session.generate_reply(
-                instructions="The caller has gone quiet. Briefly ask (in the language of the "
-                "call so far) if they are still there and can hear you. One short sentence."
-            )
-            await handle
+            if can_generate:
+                handle = session.generate_reply(
+                    instructions="The caller has gone quiet. Briefly ask (in the language of the "
+                    "call so far) if they are still there and can hear you. One short sentence."
+                )
+                await handle
             await asyncio.sleep(USER_AWAY_TIMEOUT_S)
             if session.user_state != "away":
                 return  # caller came back; session re-arms its own away timer
-        handle = session.generate_reply(
-            instructions="No response from the caller. Say a short polite goodbye in the "
-            "language of the call, mentioning they can call back anytime."
-        )
-        await handle
+        if can_generate:
+            handle = session.generate_reply(
+                instructions="No response from the caller. Say a short polite goodbye in the "
+                "language of the call, mentioning they can call back anytime."
+            )
+            await handle
         ctx.delete_room()
 
     @session.on("user_state_changed")
@@ -497,7 +587,11 @@ async def entrypoint(ctx: JobContext) -> None:
         # BVCTelephony: Krisp-based noise suppression tuned for narrowband phone audio —
         # strips line noise/echo BEFORE it reaches Gemini's VAD, reducing false barge-in
         # triggers at the source instead of only tuning VAD thresholds after the fact.
-        room_input_options=RoomInputOptions(noise_cancellation=noise_cancellation.BVCTelephony()),
+        # BVCTelephony is tuned for narrowband carrier audio and mangles a wideband
+        # browser mic; plain BVC is the browser-grade model.
+        room_input_options=RoomInputOptions(
+            noise_cancellation=noise_cancellation.BVC() if mode == "web"
+            else noise_cancellation.BVCTelephony()),
     )
     # 10s per attempt (not more): worst case is 2 attempts of dead air before the job
     # dies and the caller hears the failure — 20s is already at the edge of what a
@@ -513,14 +607,21 @@ async def entrypoint(ctx: JobContext) -> None:
     if mode == "notify":
         # Outbound: the room + agent are created and session.start() runs BEFORE the
         # callee's phone is answered (SIP dialed with wait_until_answered=False). If we
-        # greet now, the whole message plays into a ringing/empty line and the judge —
-        # who picks up a second or two later — hears only silence ("call connects but
-        # nothing is heard"). Wait for the SIP participant to join AND for the call to
-        # actually be answered, then greet into a live line. Inbound path is untouched.
-        participant = await ctx.wait_for_participant()
+        # greet now, the whole message plays into a ringing/empty line and the callee —
+        # who picks up a second or two later — hears only silence. Wait for the SIP
+        # participant to join AND for the call to actually be answered, then deliver into
+        # a live line. Inbound path is untouched.
+        try:
+            participant = await ctx.wait_for_participant()
+        except Exception:
+            # Callee never answered / rejected / hung up during ring → the room is torn
+            # down and wait_for_participant raises "room disconnected". That's a normal
+            # non-connect, not a bug: exit cleanly so it doesn't crash with a traceback.
+            logger.info("outbound callee never joined (unanswered/cancelled) — ending job")
+            return
         # SIP participants appear in the room while still ringing; sip.callStatus flips
         # to "active" only on answer. Poll until active, bounded so an unanswered/rejected
-        # call can't hang the job forever (falls through and the room is torn down anyway).
+        # call can't hang the job forever.
         answer_deadline = time.monotonic() + 60.0
         while time.monotonic() < answer_deadline:
             status = participant.attributes.get("sip.callStatus")
@@ -529,8 +630,32 @@ async def entrypoint(ctx: JobContext) -> None:
             await asyncio.sleep(0.2)
         # Tiny beat so the audio path is fully up before the first syllable, mirroring the
         # inbound grace window — avoids clipping "Namaste" on some carriers.
-        await asyncio.sleep(0.3)
-        await session.generate_reply()
+        await asyncio.sleep(0.4)
+        # DELIVER THE WHOLE MESSAGE UNINTERRUPTED, then hang up automatically. This is a
+        # one-way notification, not a chat. Root cause of the old "agent stopped after 2s":
+        # the callee reflexively says "hello?" as they pick up, Gemini's server VAD reads
+        # that as a turn and barges in, cutting the briefing off. Fix: mute the callee's
+        # audio to the model for the whole delivery so NOTHING (hello, line noise) can
+        # interrupt it, and force one continuous reply (allow_interruptions=False).
+        session.input.set_audio_enabled(False)
+        handle = session.generate_reply(
+            instructions="Deliver your ENTIRE briefing now in one continuous flow, per "
+            "your delivery rule — greeting, the full message, and the key action — without "
+            "pausing to wait for a reply, ending with a short warm goodbye.",
+            allow_interruptions=False,
+        )
+        # wait_for_playout() returns only once the LAST syllable has actually been sent to
+        # the phone (not just when the model finished generating) — without this the final
+        # sentence gets clipped when we hang up. Bounded so a stuck playout can't hang the
+        # job. Then a short tail lets the carrier's jitter buffer flush before we cut.
+        try:
+            await asyncio.wait_for(handle.wait_for_playout(), timeout=90.0)
+        except asyncio.TimeoutError:
+            logger.warning("outbound playout wait timed out — hanging up anyway")
+        await asyncio.sleep(NOTIFY_TAIL_S)
+        logger.info("outbound briefing delivered — ending call (tail %.1fs)", NOTIFY_TAIL_S)
+        await ctx.delete_room()
+        return
     else:
         # Callers reflexively say "hello?" the instant they hear the line open. If the
         # greeting starts into that, barge-in cuts the intro mid-sentence and the call
@@ -541,7 +666,11 @@ async def entrypoint(ctx: JobContext) -> None:
         grace_deadline = time.monotonic() + 2.5
         while session.user_state == "speaking" and time.monotonic() < grace_deadline:
             await asyncio.sleep(0.1)
-        await session.generate_reply(instructions="Greet the caller now, per your instructions.")
+        if can_generate:
+            await session.generate_reply(instructions="Greet the caller now, per your instructions.")
+        # else (3.1 inbound): the model can't be prompted to speak first — the caller's
+        # reflexive "hello?" triggers the greeting from the system instructions instead.
+        # Telemetry shows this lands in ~4.7s and callers experience it as normal.
 
 
 if __name__ == "__main__":

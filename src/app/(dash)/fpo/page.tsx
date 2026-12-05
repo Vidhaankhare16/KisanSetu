@@ -2,14 +2,16 @@
 // FPO dashboard — an officer picks a member farmer and, using the farmer's
 // details: (1) checks scheme eligibility and APPLIES on their behalf (the
 // application goes to the Government dashboard for approval), and
-// (2) generates a crop plan and SENDS it to the farmer by simulated SMS.
+// (2) generates a crop plan and SENDS it to the farmer by SMS.
 import { useCallback, useEffect, useState } from "react";
 import { getJSON, postJSON } from "@/lib/client";
 import type { Farmer, Application, CropPlan } from "@/lib/types";
 import type { SchemeMatch } from "@/lib/schemes";
 import { Card, Badge, Button } from "@/components/ui";
+import { LedgerBadge } from "@/components/LedgerBadge";
 import { CropPlanner } from "@/components/CropPlanner";
 import { SchemeChecker } from "@/components/SchemeChecker";
+import { FpoTabs } from "@/components/FpoTabs";
 
 interface Fpo { id: string; name: string; district: string; staff: string }
 
@@ -26,6 +28,7 @@ export default function FpoPage() {
   const [plan, setPlan] = useState<CropPlan | null>(null);
   const [smsStatus, setSmsStatus] = useState<"idle" | "sending" | "sent">("idle");
   const [toast, setToast] = useState("");
+  const [search, setSearch] = useState("");
 
   useEffect(() => {
     getJSON<{ fpos: Fpo[] }>("/api/fpos").then(({ fpos }) => {
@@ -38,7 +41,9 @@ export default function FpoPage() {
     if (!fpoId) return;
     getJSON<{ farmers: Farmer[] }>(`/api/farmers?fpoId=${fpoId}`).then((d) => {
       setFarmers(d.farmers);
-      setSelectedId(d.farmers[0]?.id ?? null);
+      // Deep link from the insight board: /fpo?member=MAF-0109
+      const want = new URLSearchParams(window.location.search).get("member");
+      setSelectedId(want && d.farmers.some((f) => f.id === want) ? want : (d.farmers[0]?.id ?? null));
       setPlan(null);
       setSmsStatus("idle");
     });
@@ -64,6 +69,10 @@ export default function FpoPage() {
 
   const fpo = fpos.find((f) => f.id === fpoId);
   const farmer = farmers.find((f) => f.id === selectedId) ?? null;
+  const q = search.trim().toLowerCase();
+  const visibleFarmers = q
+    ? farmers.filter((f) => `${f.name} ${f.village} ${f.id}`.toLowerCase().includes(q))
+    : farmers;
 
   function flash(msg: string) {
     setToast(msg);
@@ -82,7 +91,7 @@ export default function FpoPage() {
         reason: match.result.reason,
       });
       refreshApps();
-      flash(`✓ Rythu Seva Kendra / Govt notified that ${farmer.name} should get ${match.scheme.shortName} — awaiting approval on the Government dashboard.`);
+      flash(`✓ Government notified that ${farmer.name} should get ${match.scheme.shortName} — awaiting approval on the Government dashboard.`);
     } finally {
       setApplying(null);
     }
@@ -99,7 +108,7 @@ export default function FpoPage() {
       `KisanSetu फसल योजना (${plan.inputs.season}): ${plan.cropName} (${plan.localName}) उगाएँ। ` +
       `अवधि ${plan.duration}। पूरी योजना आपके KisanSetu ऐप में है। — ${fpo?.name ?? "Your FPO"}`;
     try {
-      await postJSON("/api/sms", { to: farmer.phone, farmerId: farmer.id, from: "KISAN-FPO", body });
+      await postJSON("/api/sms", { to: farmer.phone || farmer.id, farmerId: farmer.id, from: "KISAN-FPO", body });
       setSmsStatus("sent");
       flash(`✓ Crop plan sent to ${farmer.name} by SMS — open the Farmer dashboard's 📱 inbox to see it.`);
     } catch {
@@ -124,9 +133,7 @@ export default function FpoPage() {
           </select>
           {fpo && <div className="mt-0.5 text-xs text-muted">{fpo.district} · Officer: {fpo.staff}</div>}
         </div>
-        <div className="w-full text-xs text-muted sm:ml-auto sm:max-w-xs sm:text-right">
-          Pick a member farmer, apply for schemes on their behalf, and SMS them their crop plan.
-        </div>
+        <FpoTabs />
       </Card>
 
       {toast && (
@@ -138,11 +145,20 @@ export default function FpoPage() {
       <div className="grid gap-4 lg:grid-cols-[280px_1fr]">
         {/* Member farmers */}
         <Card className="self-start overflow-hidden">
-          <div className="border-b border-border px-4 py-3 text-sm font-semibold">Member farmers</div>
-          <div className="divide-y divide-border">
-            {farmers.map((f) => (
+          <div className="border-b border-border px-4 py-3">
+            <div className="text-sm font-semibold">Member farmers <span className="font-normal text-muted">({farmers.length})</span></div>
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search name, village or member ID"
+              className="mt-2 w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-sm"
+            />
+          </div>
+          <div className="max-h-[70vh] divide-y divide-border overflow-y-auto">
+            {visibleFarmers.map((f) => (
               <button
                 key={f.id}
+                ref={selectedId === f.id ? (el) => el?.scrollIntoView({ block: "nearest" }) : undefined}
                 onClick={() => pickFarmer(f.id)}
                 className={`flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-background ${
                   selectedId === f.id ? "bg-primary-soft/50" : ""
@@ -169,7 +185,7 @@ export default function FpoPage() {
               <div>
                 <div className="text-lg font-bold">{farmer.name}</div>
                 <div className="text-xs text-muted">
-                  {farmer.village}, {farmer.district} · {farmer.phone} · {farmer.landAcres} acres ·{" "}
+                  {farmer.village}, {farmer.district} · {farmer.memberId ?? farmer.phone} · {farmer.landAcres} acres ·{" "}
                   {farmer.soilType} soil · {farmer.waterSource} · grows {farmer.crops.join(", ")}
                 </div>
               </div>
@@ -204,6 +220,7 @@ export default function FpoPage() {
                             {a.status === "approved" ? "✓ Approved by Government" : "⏳ Awaiting Government approval"}
                           </Badge>
                           {a.notifiedVia && <Badge tone="blue">farmer notified via {a.notifiedVia}</Badge>}
+                          <LedgerBadge ledger={a.ledger} />
                           <span className="ml-auto text-xs text-muted">
                             {new Date(a.createdAt).toLocaleDateString("en-IN")}
                           </span>
@@ -230,7 +247,7 @@ export default function FpoPage() {
                     <div className="min-w-0 flex-1">
                       <div className="text-sm font-semibold">Send this plan to {farmer.name}</div>
                       <div className="text-xs text-muted">
-                        A short SMS with the crop, expected profit and first step goes to {farmer.phone} (simulated in the browser).
+                        A short SMS with the crop, expected profit and first step goes to {farmer.name}&apos;s KisanSetu inbox.
                       </div>
                     </div>
                     <Button variant="accent" onClick={sendPlanSms} disabled={smsStatus === "sending"}>

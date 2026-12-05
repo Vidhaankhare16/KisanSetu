@@ -3,16 +3,19 @@ import Link from "next/link";
 import { useState } from "react";
 import { postJSON } from "@/lib/client";
 import { useI18n, type Translate } from "@/lib/i18n";
+import { VoiceCall } from "@/components/VoiceCall";
 
-// Dialed in Indian national format (leading 0 STD trunk prefix, no +91): without
-// the 0 the Vobiz DID does not ring from a mobile dialer. Verified working.
-const HELPLINE_DISPLAY = "0 79714 42493";
-const HELPLINE_TEL = "07971442493";
+// The Vobiz DID (079714 42493) was DEALLOCATED 2026-09-05 and softphones proved
+// unreliable on iOS, so the helpline is reached IN THE BROWSER over WebRTC — same
+// kisan-voice agent, no carrier, no SIP client. See src/components/VoiceCall.tsx.
+// (The SIP softphone path still exists as a fallback: voice-agent/SOFTPHONE.md.)
+
 
 type Cta =
-  | { kind: "tel"; label: string; note?: string }
+  | { kind: "webcall"; note?: string }
   | { kind: "link"; label: string; href: string; note?: string }
   | { kind: "democall"; note?: string }
+  | { kind: "demosms"; note?: string }
   | { kind: "none"; note?: string };
 
 interface Feature {
@@ -26,18 +29,27 @@ interface Feature {
 function buildFeatures(t: Translate): Feature[] {
   return [
     {
+      // STEP 1 — the browser assistant: Kisan Mitra live, in any language.
       overline: t("guide.f1.over"),
-      icon: "📞",
+      icon: "🎙️",
       title: t("guide.f1.title"),
       body: t("guide.f1.body"),
-      cta: { kind: "tel", label: t("guide.f1.cta", { num: HELPLINE_DISPLAY }), note: t("guide.f1.note") },
+      cta: { kind: "webcall", note: t("guide.f1.note") },
     },
     {
+      // STEP 2 — scheme approvals: anchored on the ledger, farmer notified.
       overline: t("guide.f2.over"),
-      icon: "🏛️",
+      icon: "📞",
       title: t("guide.f2.title"),
       body: t("guide.f2.body"),
-      cta: { kind: "democall", note: t("guide.f2.note") },
+      cta: { kind: "link", label: t("guide.f2.cta"), href: "/gov" },
+    },
+    {
+      overline: t("guide.f4.over"),
+      icon: "🌧️",
+      title: t("guide.f4.title"),
+      body: t("guide.f4.body"),
+      cta: { kind: "link", label: t("guide.f4.cta"), href: "/fpo/alerts" },
     },
     {
       overline: t("guide.ask.over"),
@@ -52,14 +64,6 @@ function buildFeatures(t: Translate): Feature[] {
       title: t("guide.apply.title"),
       body: t("guide.apply.body"),
       cta: { kind: "link", label: t("guide.apply.cta"), href: "/fpo" },
-    },
-    {
-      // Dry-spell / unpredictable-monsoon SMS alerts (guide.f4.* keys).
-      overline: t("guide.f4.over"),
-      icon: "🌧️",
-      title: t("guide.f4.title"),
-      body: t("guide.f4.body"),
-      cta: { kind: "none", note: t("guide.f4.note") },
     },
     {
       overline: t("guide.approve.over"),
@@ -85,7 +89,7 @@ function DemoCallBox() {
     setBusy(true);
     setStatus(null);
     try {
-      const res = await postJSON<{ delivery: string; reason?: string }>("/api/demo-call", { phone });
+      const res = await postJSON<{ delivery: string; reason?: string }>("/api/try-call", { phone });
       setStatus(
         res.delivery === "sent"
           ? { ok: true, text: t("guide.callingYou") }
@@ -115,6 +119,58 @@ function DemoCallBox() {
         className="mt-2 w-full rounded-xl bg-primary px-6 py-3 text-base font-semibold text-white shadow-md transition hover:bg-primary-dark disabled:opacity-45"
       >
         {busy ? t("guide.dialing") : t("guide.getCall")}
+      </button>
+      {status && (
+        <p className={`mt-2 text-xs ${status.ok ? "text-primary-dark" : "text-danger"}`}>{status.text}</p>
+      )}
+    </div>
+  );
+}
+
+/** "Try it" widget: judge enters their number → real dry-spell advisory SMS. */
+function DemoSmsBox() {
+  const { t } = useI18n();
+  const [phone, setPhone] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const valid = /^(\+91)?[6-9]\d{9}$/.test(phone.replace(/[\s-]/g, ""));
+
+  async function requestSms() {
+    if (!valid || busy) return;
+    setBusy(true);
+    setStatus(null);
+    try {
+      const res = await postJSON<{ delivery: string; reason?: string }>("/api/try-sms", { phone });
+      setStatus(
+        res.delivery === "sent"
+          ? { ok: true, text: t("guide.smsSent") }
+          : { ok: true, text: t("guide.smsReceived", { reason: res.reason ?? t("guide.reasonFallback") }) },
+      );
+    } catch {
+      setStatus({ ok: false, text: t("guide.smsFailed") });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="mx-auto max-w-sm">
+      <div className="text-sm font-semibold text-primary-dark">{t("guide.smsTry")}</div>
+      <input
+        value={phone}
+        onChange={(e) => { setPhone(e.target.value); setStatus(null); }}
+        onKeyDown={(e) => { if (e.key === "Enter") requestSms(); }}
+        inputMode="tel"
+        placeholder={t("guide.phone")}
+        className="mt-2 w-full rounded-xl border border-[color:var(--color-cream-border)] bg-white/80 px-4 py-3 text-center text-base outline-none focus:border-primary"
+      />
+      <button
+        onClick={requestSms}
+        disabled={!valid || busy}
+        className="mt-2 w-full rounded-xl bg-primary px-6 py-3 text-base font-semibold text-white shadow-md transition hover:bg-primary-dark disabled:opacity-45"
+      >
+        {busy ? t("guide.smsSending") : t("guide.getSms")}
       </button>
       {status && (
         <p className={`mt-2 text-xs ${status.ok ? "text-primary-dark" : "text-danger"}`}>{status.text}</p>
@@ -165,14 +221,7 @@ export function StarterGuide({ onClose }: { onClose: () => void }) {
 
           {/* CTA */}
           <div className="mt-5">
-            {f.cta.kind === "tel" && (
-              <a
-                href={`tel:${HELPLINE_TEL}`}
-                className="inline-flex items-center gap-2 rounded-full bg-primary px-6 py-3 text-base font-semibold text-white shadow-md transition hover:bg-primary-dark"
-              >
-                📞 {f.cta.label}
-              </a>
-            )}
+            {f.cta.kind === "webcall" && <VoiceCall />}
             {f.cta.kind === "link" && (
               <Link
                 href={f.cta.href}
@@ -183,6 +232,7 @@ export function StarterGuide({ onClose }: { onClose: () => void }) {
               </Link>
             )}
             {f.cta.kind === "democall" && <DemoCallBox />}
+            {f.cta.kind === "demosms" && <DemoSmsBox />}
             {f.cta.note && <p className="mx-auto mt-2.5 max-w-md text-xs text-muted">{f.cta.note}</p>}
           </div>
         </div>

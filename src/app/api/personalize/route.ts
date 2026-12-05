@@ -1,11 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getFarmerByPhone, getQueriesByPhone } from "@/lib/data";
 import { LANG_LABELS } from "@/lib/types";
+import { memberContext } from "@/lib/memberContext";
 
 // PHONE = IDENTITY. The voice agent calls this with the caller's +91 number to
 // get personalized context before speaking. Known farmer → full profile + history;
 // unknown → generic. This endpoint is what makes "same number, remembered context" work.
 export async function GET(req: NextRequest) {
+  // FPO members are looked up by member ID in the dataset registers.
+  const memberId = req.nextUrl.searchParams.get("memberId")?.trim();
+  if (memberId) {
+    const mc = memberContext(memberId);
+    return mc ? NextResponse.json(mc) : NextResponse.json({ error: "member not found" }, { status: 404 });
+  }
   const phone = req.nextUrl.searchParams.get("phone")?.trim();
   if (!phone) return NextResponse.json({ error: "phone required" }, { status: 400 });
 

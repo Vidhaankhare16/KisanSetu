@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
+import { sendRealSms } from "@/lib/textbee";
 import { getFarmer, getFarmers, newId } from "@/lib/data";
 import { db, COL } from "@/lib/firestore";
 import { getScheme } from "@/lib/schemes";
 import { dispatchCall } from "@/lib/notify";
+import { anchorApproval } from "@/lib/chain";
 import { LANG_LABELS, type Application, type Farmer } from "@/lib/types";
 
 // Scheme applications — the thread that ties the three dashboards together:
@@ -57,8 +59,8 @@ export async function POST(req: NextRequest) {
   return NextResponse.json({ application: app });
 }
 
-// Approve (government action). notify: "sms" writes a simulated SMS the farmer
-// sees in the browser inbox; "call" dials the farmer through the voice agent.
+// Approve (government action). notify: "sms" writes an SMS to the farmer's
+// KisanSetu inbox; "call" dials the farmer through the voice agent.
 export async function PATCH(req: NextRequest) {
   const { id, notify = "sms" } = (await req.json()) as { id: string; notify?: "sms" | "call" | "none" };
   const doc = await db.collection(COL.applications).doc(id).get();
@@ -68,30 +70,46 @@ export async function PATCH(req: NextRequest) {
   const scheme = getScheme(app.schemeId);
   if (!farmer || !scheme) return NextResponse.json({ error: "farmer or scheme missing" }, { status: 404 });
 
+  // Anchor the approval on the ledger first, so the SMS can carry the receipt.
+  // If the node is unreachable the approval still goes through and is marked queued.
+  let ledger: NonNullable<Application["ledger"]>;
+  if (app.ledger?.status === "anchored") {
+    ledger = app.ledger;
+  } else {
+    try {
+      const tx = await anchorApproval(app.id, app.farmerId, app.schemeId);
+      ledger = { status: "anchored", txHash: tx.hash, block: tx.block, gasUsed: tx.gasUsed, anchoredAt: tx.timestamp };
+    } catch (e) {
+      ledger = { status: "queued", reason: e instanceof Error ? e.message.slice(0, 120) : "ledger unavailable" };
+    }
+  }
+
   await doc.ref.set(
-    { status: "approved", approvedAt: Date.now(), ...(notify !== "none" ? { notifiedVia: notify } : {}) },
+    { status: "approved", approvedAt: Date.now(), ledger, ...(notify !== "none" ? { notifiedVia: notify } : {}) },
     { merge: true },
   );
+  const receipt = ledger.status === "anchored" ? ` Ledger ref: ${ledger.txHash!.slice(0, 10)}…, block ${ledger.block}.` : "";
 
   let delivery: string = "none";
   if (notify === "sms") {
     const smsId = newId("sms");
-    await db.collection(COL.sms).doc(smsId).set({
-      to: farmer.phone,
-      farmerId: farmer.id,
-      from: "GOVT-AGRI",
-      // Bilingual (English + Hindi) so every farmer can read it.
-      body:
+    // Bilingual (English + Hindi) so every farmer can read it.
+    const body =
         `Namaste ${farmer.name}! Good news — you are eligible for ${scheme.name} and your application has been APPROVED. ` +
-        `${scheme.benefit} To avail the benefits, please visit your nearest Rythu Seva Kendra / block agriculture office ` +
+        `${scheme.benefit} To avail the benefits, please visit your block agriculture office or FPO office ` +
         `with your Aadhaar card, bank passbook and land records. ` +
-        `This is a free government service — never pay any agent, never share OTP.\n\n` +
+        `This is a free government service — never pay any agent, never share OTP.${receipt}\n\n` +
         `नमस्ते ${farmer.name}! खुशखबरी — आप ${scheme.name} योजना के लिए पात्र हैं और आपका आवेदन स्वीकृत हो गया है। ` +
-        `लाभ पाने के लिए कृपया अपने नज़दीकी रायथु सेवा केंद्र / ब्लॉक कृषि कार्यालय में आधार कार्ड, बैंक पासबुक और ` +
-        `ज़मीन के कागज़ात लेकर जाएँ। यह सरकारी सेवा पूरी तरह निःशुल्क है — किसी एजेंट को पैसे न दें, OTP साझा न करें। — KisanSetu`,
-      createdAt: Date.now(),
+        `लाभ पाने के लिए कृपया अपने ब्लॉक कृषि कार्यालय या FPO कार्यालय में आधार कार्ड, बैंक पासबुक और ` +
+        `ज़मीन के कागज़ात लेकर जाएँ। यह सरकारी सेवा पूरी तरह निःशुल्क है — किसी एजेंट को पैसे न दें, OTP साझा न करें। — KisanSetu`;
+    await db.collection(COL.sms).doc(smsId).set({
+      to: farmer.phone || farmer.id, farmerId: farmer.id, from: "GOVT-AGRI", body, createdAt: Date.now(),
     });
-    delivery = "sms";
+    // Inbox first; the same text goes through the SMS gateway when a +91 number is on record.
+    const gw = /^\+91\d{10}$/.test(farmer.phone ?? "") ? await sendRealSms(farmer.phone, body) : null;
+    delivery = gw?.status === "sent" ? "sms + gateway" : "sms";
+  } else if (notify === "call" && !farmer.phone) {
+    delivery = "call needs a registered phone number";
   } else if (notify === "call") {
     const result = await dispatchCall({
       phone: farmer.phone,
@@ -102,12 +120,12 @@ export async function PATCH(req: NextRequest) {
       schemeName: scheme.name,
       message:
         `${farmer.name}, you are eligible for ${scheme.name} and your application has been approved. ${scheme.benefit} ` +
-        `To avail the benefits, visit your nearest Rythu Seva Kendra or block agriculture office with your Aadhaar card, ` +
+        `To avail the benefits, visit your block agriculture office or FPO office with your Aadhaar card, ` +
         `bank passbook and land records. This is a free government service — never pay any agent, ` +
         `and never share OTP or bank details.`,
     });
     delivery = result.status === "sent" ? "call" : `call queued (${result.reason})`;
   }
 
-  return NextResponse.json({ ok: true, delivery });
+  return NextResponse.json({ ok: true, delivery, ledger });
 }

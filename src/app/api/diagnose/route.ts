@@ -37,7 +37,7 @@ export async function POST(req: NextRequest) {
       source: "low-confidence-diagnosis",
       title: `${dx.crop} — ${dx.disease} needs expert confirmation`,
       status: "open",
-      assignedRSK: `RSK ${farmer.village}`,
+      assignedRSK: `KVK ${farmer.district}`,
       notes: [`Auto-created from photo diagnosis (confidence ${dx.confidence.toFixed(2)}).`],
       createdAt: Date.now(),
     });

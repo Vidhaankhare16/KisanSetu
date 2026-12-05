@@ -1,0 +1,13 @@
+{
+  "name": "kisansetu-chain",
+  "private": true,
+  "scripts": {
+    "node": "hardhat node",
+    "deploy": "hardhat run scripts/deploy.js --network localhost",
+    "test": "hardhat test"
+  },
+  "devDependencies": {
+    "hardhat": "^2.27.1",
+    "@nomicfoundation/hardhat-toolbox": "^6.1.0"
+  }
+}

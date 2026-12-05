@@ -1,0 +1,13 @@
+# Never upload secrets, call records or local caches.
+.gcloudignore
+.git
+.env*
+voice-env.yaml
+voice-env.yaml.example
+call_metrics/
+KMS/
+.venv/
+__pycache__/
+*.pyc
+*.log
+*.log.*

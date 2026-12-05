@@ -45,3 +45,9 @@ voice-env.yaml
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# local document store (live activity)
+/.data/
+
+# Cloud Run env file (secrets)
+web-env.yaml

@@ -1,11 +1,9 @@
 import { NextResponse } from "next/server";
-import { db } from "@/lib/firestore";
+import { getFpos } from "@/lib/data";
 
 export async function GET() {
-  const snap = await db.collection("fpos").get();
-  const fpos = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
   return NextResponse.json(
-    { fpos },
+    { fpos: await getFpos() },
     { headers: { "Cache-Control": "public, max-age=60, stale-while-revalidate=600" } },
   );
 }

@@ -3,11 +3,12 @@ import "server-only";
 import { genText, genJson, genJsonWithImage, Type } from "./gemini";
 import type { Farmer, District, Lang } from "./types";
 import { LANG_LABELS } from "./types";
+import { memberContext } from "./memberContext";
 
 const ADVISOR_SYSTEM = `You are "Kisan Mitra", an agricultural advisor for small and marginal Indian farmers.
 Give practical, safe, low-cost advice. Be concise (2-4 short sentences). Never invent government
-scheme details. If the issue needs an expert, say the farmer will be connected to their Rythu Seva
-Kendra.
+scheme details. If the issue needs an expert, say the farmer will be connected to their Krishi Vigyan
+Kendra (KVK).
 
 LANGUAGE RULE (critical): reply in EXACTLY the language AND script the farmer used.
 - Hindi in Devanagari → reply in Hindi (Devanagari).
@@ -23,9 +24,18 @@ function langLine(lang: Lang) {
 
 function farmerContext(f: Farmer | null): string {
   if (!f) return "The caller is not yet registered. Answer generally and encourage registration.";
+  // FPO members: ground the answer in their registers (soil card, seasons, credit, schemes).
+  const mc = f.memberId ? memberContext(f.memberId) : null;
+  if (mc) {
+    return `FARMER RECORDS (from the FPO registers):\n${mc.context}\n` +
+      (mc.recentQueries.length ? `Earlier questions from this farmer: ${mc.recentQueries.join(" | ")}\n` : "") +
+      "Use the records where they change the advice (e.g. soil card deficiencies, irrigation, the crop they grow), " +
+      "and say which record you relied on in a few words.";
+  }
   return `Farmer profile — name: ${f.name}, village: ${f.village}, district: ${f.district}, ` +
     `land: ${f.landAcres} acres, soil: ${f.soilType}, water: ${f.waterSource}, ` +
-    `groundwater depth: ${f.groundwaterDepthM}m, crops: ${f.crops.join(", ")}.`;
+    (f.groundwaterDepthM != null ? `groundwater depth: ${f.groundwaterDepthM}m, ` : "") +
+    `crops: ${f.crops.join(", ")}.`;
 }
 
 /** Conversational advisory answer, personalized to the farmer. */
@@ -155,9 +165,11 @@ export async function generateCropPlan(
       `Use these exact values for nutrient and fertilizer guidance.`
     : `No soil health card — use typical ${inputs.soil} soil values for ${inputs.district}.`;
   const districtLine = district
-    ? `District data — soil profile: ${district.soilProfile}, NDVI: ${district.ndviIndex}, ` +
-      `groundwater: ${district.groundwaterTrend}, 7-day rain (mm): ` +
-      `${district.rainfallForecast.map((r) => r.mm).join(", ")}.`
+    ? `District data — soil profile: ${district.soilProfile}` +
+      (district.ndviIndex != null ? `, NDVI: ${district.ndviIndex}` : "") +
+      (district.groundwaterTrend ? `, groundwater: ${district.groundwaterTrend}` : "") +
+      (district.rainfallForecast?.length ? `, 7-day rain (mm): ${district.rainfallForecast.map((r) => r.mm).join(", ")}` : "") +
+      '.'
     : "";
   const farmCtx =
     `Farm — district: ${inputs.district} (India), soil: ${inputs.soil}, water: ${inputs.water}, ` +
