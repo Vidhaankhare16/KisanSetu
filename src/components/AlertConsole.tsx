@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { Badge, Button, Card, SectionTitle, Spinner } from "@/components/ui";
 
@@ -187,7 +188,14 @@ export function AlertConsole() {
                 <div className="rounded-xl bg-primary-soft px-3 py-2 text-primary-dark">
                   ✓ Delivered to {sent.sent} member inboxes across {sent.perVillage.filter((v) => v.sent).length} villages.{" "}
                   {sent.sample[0] && (
-                    <a className="underline" href={`/farmer?id=${sent.sample[0].id}`}>Open {sent.sample[0].name}&apos;s inbox →</a>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <Link href={`/farmer?id=${sent.sample[0].id}&sms=1`} className="rounded-lg bg-primary px-3 py-1.5 text-sm font-semibold text-white hover:bg-primary-dark">
+                        💬 Open {sent.sample[0].name}&apos;s SMS
+                      </Link>
+                      <Link href={`/farmer?id=${sent.sample[0].id}&incoming=weather`} className="rounded-lg bg-accent px-3 py-1.5 text-sm font-semibold text-white hover:opacity-90">
+                        📞 Call {sent.sample[0].name} with this advisory
+                      </Link>
+                    </div>
                   )}
                 </div>
               )}

@@ -66,3 +66,68 @@ body {
   scrollbar-width: thin;
   scrollbar-color: var(--border) transparent;
 }
+
+/* ---- Live voice (Kisan Mitra) ---- */
+.live-aurora {
+  background:
+    radial-gradient(60% 70% at 30% 100%, rgba(16, 185, 129, 0.45), transparent 70%),
+    radial-gradient(55% 60% at 75% 100%, rgba(59, 130, 246, 0.35), transparent 70%),
+    radial-gradient(40% 50% at 50% 100%, rgba(250, 204, 21, 0.18), transparent 70%);
+  filter: blur(20px);
+  animation: aurora 8s ease-in-out infinite alternate;
+}
+@keyframes aurora {
+  from { transform: translateX(-3%) scaleY(0.95); opacity: 0.85; }
+  to { transform: translateX(3%) scaleY(1.08); opacity: 1; }
+}
+.live-orb {
+  --amp: 0;
+  position: relative;
+  width: 11rem;
+  height: 11rem;
+  display: grid;
+  place-items: center;
+}
+.live-orb-core {
+  width: 100%;
+  height: 100%;
+  border-radius: 9999px;
+  background: radial-gradient(circle at 35% 30%, #a7f3d0, #10b981 45%, #065f46 80%);
+  box-shadow: 0 0 calc(40px + var(--amp) * 90px) rgba(16, 185, 129, calc(0.35 + var(--amp) * 0.5));
+  transform: scale(calc(0.86 + var(--amp) * 0.32));
+  transition: transform 60ms linear;
+}
+.live-orb[data-who="you"] .live-orb-core {
+  background: radial-gradient(circle at 35% 30%, #bfdbfe, #3b82f6 45%, #1e3a8a 80%);
+  box-shadow: 0 0 calc(40px + var(--amp) * 90px) rgba(59, 130, 246, calc(0.35 + var(--amp) * 0.5));
+}
+.live-orb-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  border: 2px solid rgba(167, 243, 208, 0.35);
+  transform: scale(calc(1 + var(--amp) * 0.6));
+  opacity: calc(0.25 + var(--amp));
+  transition: transform 80ms linear;
+}
+.live-orb-ring.r2 { transform: scale(calc(1.15 + var(--amp) * 0.9)); opacity: calc(0.12 + var(--amp) * 0.6); }
+.live-orb.is-connecting .live-orb-core { animation: orb-breathe 1.6s ease-in-out infinite; }
+@keyframes orb-breathe {
+  0%, 100% { transform: scale(0.8); opacity: 0.7; }
+  50% { transform: scale(0.95); opacity: 1; }
+}
+.live-caption { animation: caption-in 0.25s ease-out; }
+@keyframes caption-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+/* ---- Incoming call ---- */
+.ring-pulse { animation: ring-pulse 1.4s ease-out infinite; }
+@keyframes ring-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.6); }
+  100% { box-shadow: 0 0 0 36px rgba(16, 185, 129, 0); }
+}
+.ring-shake { animation: ring-shake 1.2s ease-in-out infinite; }
+@keyframes ring-shake {
+  0%, 50%, 100% { transform: rotate(0); }
+  5%, 15%, 25% { transform: rotate(-14deg); }
+  10%, 20%, 30% { transform: rotate(14deg); }
+}

@@ -590,7 +590,7 @@ async def entrypoint(ctx: JobContext) -> None:
         # BVCTelephony is tuned for narrowband carrier audio and mangles a wideband
         # browser mic; plain BVC is the browser-grade model.
         room_input_options=RoomInputOptions(
-            noise_cancellation=noise_cancellation.BVC() if mode == "web"
+            noise_cancellation=noise_cancellation.BVC() if (mode == "web" or meta.get("web"))
             else noise_cancellation.BVCTelephony()),
     )
     # 10s per attempt (not more): worst case is 2 attempts of dead air before the job

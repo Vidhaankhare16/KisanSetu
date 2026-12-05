@@ -9,11 +9,12 @@ import { useI18n } from "@/lib/i18n";
 
 const SEEN_KEY = "kisansetu.smsSeen"; // last-seen timestamp per farmer
 
-export function SmsInbox({ farmer }: { farmer: Farmer }) {
+export function SmsInbox({ farmer, autoOpen = false }: { farmer: Farmer; autoOpen?: boolean }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState<SmsMessage[]>([]);
   const [seenAt, setSeenAt] = useState(0);
+  const [newSince, setNewSince] = useState(0); // messages after this are tagged "New" while open
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const refresh = useCallback(() => {
@@ -31,6 +32,19 @@ export function SmsInbox({ farmer }: { farmer: Farmer }) {
     return () => { if (timer.current) clearInterval(timer.current); };
   }, [farmer.id, refresh]);
 
+  // Arriving from "Approve & SMS" or an alert send: open the phone on the new message.
+  useEffect(() => {
+    if (!autoOpen) return;
+    const saved = JSON.parse(localStorage.getItem(SEEN_KEY) ?? "{}") as Record<string, number>;
+    const t = setTimeout(() => {
+      setNewSince(Math.max(saved[farmer.id] ?? 0, Date.now() - 10 * 60_000));
+      setOpen(true);
+      markSeen();
+    }, 700);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoOpen, farmer.id]);
+
   function markSeen() {
     const now = Date.now();
     setSeenAt(now);
@@ -44,7 +58,7 @@ export function SmsInbox({ farmer }: { farmer: Farmer }) {
   return (
     <>
       <button
-        onClick={() => { setOpen(true); markSeen(); }}
+        onClick={() => { setNewSince(seenAt); setOpen(true); markSeen(); }}
         className="relative flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-sm font-medium text-muted hover:text-foreground"
         title={t("sms.inboxTitle")}
       >
@@ -78,9 +92,10 @@ export function SmsInbox({ farmer }: { farmer: Farmer }) {
                 </div>
               )}
               {messages.map((m) => (
-                <div key={m.id} className="rounded-2xl rounded-tl-sm bg-surface p-3 shadow-sm ring-1 ring-border">
+                <div key={m.id} className={`rounded-2xl rounded-tl-sm p-3 shadow-sm ring-1 ${m.createdAt > newSince ? "bg-primary-soft/60 ring-primary/40 live-caption" : "bg-surface ring-border"}`}>
                   <div className="flex items-center gap-2 text-[11px] font-bold text-primary-dark">
                     {m.from}
+                    {m.createdAt > newSince && <span className="rounded bg-primary px-1.5 py-0.5 text-[9px] font-bold uppercase text-white">New</span>}
                     <span className="ml-auto font-normal text-muted">
                       {new Date(m.createdAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
                     </span>

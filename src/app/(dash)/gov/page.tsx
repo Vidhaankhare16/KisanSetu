@@ -1,9 +1,10 @@
 "use client";
 // Government dashboard — one job only: see FPOs and their farmers, review the
 // AI-recommended schemes for each farmer (plus applications submitted by
-// FPOs), and APPROVE them. Approval notifies the farmer by simulated SMS or a
-// real AI voice call.
+// FPOs), and APPROVE them. Approval notifies the farmer by SMS or a voice call
+// from Kisan Mitra, shown on the farmer's screen.
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import { getJSON, postJSON, patchJSON } from "@/lib/client";
 import { LANG_LABELS, type Farmer, type Application } from "@/lib/types";
 import { evaluateSchemes, profileFromFarmer } from "@/lib/schemes";
@@ -14,6 +15,7 @@ interface Fpo { id: string; name: string; district: string; staff: string }
 type AppWithFarmer = Application & { farmer: Farmer | null };
 
 export default function GovPage() {
+  const router = useRouter();
   const [fpos, setFpos] = useState<Fpo[]>([]);
   const [farmers, setFarmers] = useState<Farmer[]>([]);
   const [apps, setApps] = useState<AppWithFarmer[]>([]);
@@ -60,16 +62,23 @@ export default function GovPage() {
     setTimeout(() => setToast(""), 5000);
   }
 
+  // After approval, go to the farmer's screen: the SMS opens there, or the call rings.
+  function goToFarmer(url: string | undefined, farmerId: string, notify: "sms" | "call") {
+    const to = url ?? `/farmer?id=${farmerId}${notify === "sms" ? "&sms=1" : ""}`;
+    setTimeout(() => router.push(to), 1400);
+  }
+
   async function approveApplication(app: AppWithFarmer, notify: "sms" | "call") {
     setBusy(`${app.id}-${notify}`);
     try {
-      const res = await patchJSON<{ ok: boolean; delivery: string; ledger?: Application["ledger"] }>("/api/applications", { id: app.id, notify });
+      const res = await patchJSON<{ ok: boolean; delivery: string; ledger?: Application["ledger"]; farmerUrl?: string }>("/api/applications", { id: app.id, notify });
       flash(
         notify === "sms"
-          ? `✓ ${app.schemeName} approved for ${app.farmer?.name}. SMS delivered — check the 📱 inbox on the Farmer dashboard.${ledgerNote(res.ledger)}`
-          : `✓ ${app.schemeName} approved for ${app.farmer?.name}. Voice call: ${res.delivery}.${ledgerNote(res.ledger)}`,
+          ? `✓ ${app.schemeName} approved for ${app.farmer?.name}.${ledgerNote(res.ledger)} Opening the farmer's SMS…`
+          : `✓ ${app.schemeName} approved for ${app.farmer?.name}.${ledgerNote(res.ledger)} Calling the farmer…`,
       );
       refresh();
+      goToFarmer(res.farmerUrl, app.farmerId, notify);
     } finally {
       setBusy(null);
     }
@@ -81,15 +90,16 @@ export default function GovPage() {
       const { application } = await postJSON<{ application: Application }>("/api/applications", {
         farmerId: farmer.id, schemeId, appliedBy: "gov", fpoId: farmer.fpoId, reason,
       });
-      const res = await patchJSON<{ ok: boolean; delivery: string; ledger?: Application["ledger"] }>("/api/applications", {
+      const res = await patchJSON<{ ok: boolean; delivery: string; ledger?: Application["ledger"]; farmerUrl?: string }>("/api/applications", {
         id: application.id, notify,
       });
       flash(
         notify === "sms"
-          ? `✓ Approved for ${farmer.name}. SMS delivered — visible in the Farmer dashboard's 📱 inbox.${ledgerNote(res.ledger)}`
-          : `✓ Approved for ${farmer.name}. Voice call: ${res.delivery}.${ledgerNote(res.ledger)}`,
+          ? `✓ Approved for ${farmer.name}.${ledgerNote(res.ledger)} Opening the farmer's SMS…`
+          : `✓ Approved for ${farmer.name}.${ledgerNote(res.ledger)} Calling the farmer…`,
       );
       refresh();
+      goToFarmer(res.farmerUrl, farmer.id, notify);
     } finally {
       setBusy(null);
     }

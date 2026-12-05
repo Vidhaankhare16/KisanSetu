@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { AccessToken, AgentDispatchClient } from "livekit-server-sdk";
+import { callBrief } from "@/lib/callBrief";
 
 // Browser voice assistant (Kisan Mitra in the browser). It knows the FPO's
 // records; when the app has a member selected, the browser passes memberId and
@@ -33,14 +34,22 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const { action, room, memberId } = (await req.json()) as { action?: string; room?: string; memberId?: string };
+  const { action, room, memberId, call } = (await req.json()) as {
+    action?: string; room?: string; memberId?: string;
+    // An incoming call from the platform: Kisan Mitra speaks first (agent.py mode "notify").
+    call?: { kind: "scheme" | "weather"; farmerId: string; appId?: string };
+  };
 
   if (action === "dispatch") {
     if (!room) return NextResponse.json({ error: "room required" }, { status: 400 });
     const client = new AgentDispatchClient(c.url, c.key, c.secret);
-    const dispatch = await client.createDispatch(room, AGENT_NAME, {
-      metadata: JSON.stringify({ mode: "web", memberId: memberId ?? "" }),
-    });
+    let metadata: Record<string, unknown> = { mode: "web", memberId: memberId ?? "" };
+    if (call) {
+      const brief = await callBrief(call.kind, call.farmerId, call.appId);
+      if (!brief) return NextResponse.json({ error: "farmer not found" }, { status: 404 });
+      metadata = { mode: "notify", web: true, ...brief };
+    }
+    const dispatch = await client.createDispatch(room, AGENT_NAME, { metadata: JSON.stringify(metadata) });
     return NextResponse.json({ ok: true, dispatchId: dispatch.id });
   }
 

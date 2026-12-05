@@ -13,8 +13,8 @@ export const STEPS: Step[] = [
   { n: 2, href: "/farmer", label: "Kisan Mitra", icon: "💬", who: "Farmer", desc: "Ask by text, photo or voice in any language. Answers use the farmer's own records." },
   { n: 3, href: "/fpo/insights", label: "FPO insights", icon: "📊", who: "FPO", desc: "168 members' registers turned into answers: who is uninsured, which lots are unpaid." },
   { n: 4, href: "/fpo", label: "Apply", icon: "📝", who: "FPO", desc: "The rules engine shows each member's eligible schemes; the FPO applies for them." },
-  { n: 5, href: "/gov", label: "Approve", icon: "🏛️", who: "Government", desc: "The officer approves; the approval is written to the blockchain and the farmer gets an SMS." },
-  { n: 6, href: "/fpo/ledger", label: "Ledger", icon: "⛓", who: "FPO · Buyer", desc: "Farmer registration, FPO purchases and lot custody as real blockchain transactions." },
+  { n: 5, href: "/gov", label: "Approve", icon: "🏛️", who: "Government", desc: "The officer approves; the approval is written to the blockchain and the farmer gets an SMS or a call from Kisan Mitra." },
+  { n: 6, href: "/fpo/ledger", label: "Ledger", icon: "⛓", who: "FPO · Buyer", desc: "Verify the farmer, enter the purchase, mint the farmer's credit NFT: each step a transaction on the ledger." },
   { n: 7, href: "/fpo/alerts", label: "Alerts", icon: "🌦️", who: "FPO", desc: "Live forecast for 20 villages, warning rules, and an SMS in Hindi and English to every member." },
 ];
 

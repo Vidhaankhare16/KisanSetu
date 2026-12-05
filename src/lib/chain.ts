@@ -43,7 +43,7 @@ let providerCache: { url: string; p: ethers.JsonRpcProvider } | null = null;
 function provider(dep: Deployment): ethers.JsonRpcProvider {
   const url = process.env.CHAIN_RPC_URL || dep.rpcUrl;
   if (!providerCache || providerCache.url !== url) {
-    providerCache = { url, p: new ethers.JsonRpcProvider(url, dep.chainId, { staticNetwork: true }) };
+    providerCache = { url, p: new ethers.JsonRpcProvider(url, dep.chainId, { staticNetwork: true, cacheTimeout: -1 }) };
   }
   return providerCache.p;
 }
@@ -127,13 +127,15 @@ async function send(
   }
   if (!receipt) throw new ChainError("no receipt");
   const block = await receipt.getBlock();
-  let event = "";
+  // The contract's own event (e.g. CreditProfileMinted) over the ERC-721 Transfer it also emits.
+  const names: string[] = [];
   for (const log of receipt.logs) {
     try {
       const parsed = c.interface.parseLog(log);
-      if (parsed) { event = parsed.name; break; }
+      if (parsed) names.push(parsed.name);
     } catch { /* not ours */ }
   }
+  const event = names.filter((n) => n !== "Transfer" && n !== "Approval").pop() ?? names[0] ?? "";
   return {
     hash: receipt.hash,
     block: receipt.blockNumber,
@@ -326,4 +328,177 @@ export async function recentEvents(limit = 15) {
     ...(await toEvents("EntitlementRegistry", appr, (l) => `Scheme approval for ${who(l.args[0] as string)}`)),
   ];
   return all.sort((a, b) => b.block - a.block || a.hash.localeCompare(b.hash)).slice(0, limit);
+}
+
+// --------------------------------------------------------------------------
+// FPO purchase desk: verify a farmer, record a purchase entry with its full
+// record hashed into the transaction, and mint the farmer's credit NFT.
+// --------------------------------------------------------------------------
+const HA_TO_ACRE = 2.471;
+
+export function findMember(q: string) {
+  const s = q.trim().toLowerCase();
+  if (!s) return null;
+  return DATA.members.find((m) => m.id.toLowerCase() === s)
+    ?? DATA.members.find((m) => m.id.toLowerCase().endsWith(s.padStart(4, "0")) && /^\d+$/.test(s))
+    ?? DATA.members.find((m) => m.name.toLowerCase().includes(s))
+    ?? null;
+}
+
+export async function verifyMember(memberId: string) {
+  const m = getMember(memberId);
+  if (!m) throw new ChainError("member not found");
+  const did = farmerDID(memberId);
+  const ledger = await contract("OilseedValueChain");
+  const nft = await contract("FarmerCreditNFT");
+  const [exists, , registeredAt] = (await ledger.getFunction("verifyFarmer")(did)) as [boolean, string, bigint];
+  const tokenId = Number(await nft.getFunction("farmerDIDToTokenId")(did));
+  const buys = await ledger.queryFilter(ledger.filters.OwnershipTransfer(null, did), need().deployBlock);
+  return {
+    member: {
+      id: m.id, name: m.name, village: m.village, block: m.block, district: m.district,
+      landAcres: +(m.landHa * HA_TO_ACRE).toFixed(2), crops: m.crops, kcc: m.kcc, status: m.status,
+    },
+    did,
+    registered: exists,
+    registeredAt: Number(registeredAt) * 1000,
+    tokenId: tokenId || null,
+    purchases: buys.length,
+  };
+}
+
+export const TRANSPORT_RATE: Record<string, number> = { tractor: 18, tempo: 22, truck: 35 }; // ₹ per km
+
+export interface PurchaseInput {
+  memberId: string; batchId: string; method: string; landAcres: number; crop: string;
+  qtyKg: number; pricePerKg: number; transport: string; distanceKm: number;
+}
+
+export function purchaseRecord(p: PurchaseInput) {
+  const productCost = Math.round(p.qtyKg * p.pricePerKg);
+  const transportCost = Math.round(p.distanceKm * (TRANSPORT_RATE[p.transport] ?? 25));
+  const record = {
+    batchId: p.batchId, farmerDID: farmerDID(p.memberId), fpo: String(DATA.fpo.name ?? "Malihabad Awadh FPCL"),
+    method: p.method, landAcres: p.landAcres, crop: p.crop, qtyKg: p.qtyKg, pricePerKg: p.pricePerKg,
+    transport: p.transport, distanceKm: p.distanceKm, productCost, transportCost, totalCost: productCost + transportCost,
+  };
+  const recordHash = crypto.createHash("sha256").update(JSON.stringify(record)).digest("hex");
+  return { record, recordHash, cid: `sha256:${recordHash}` };
+}
+
+let deskQueue: Promise<unknown> = Promise.resolve();
+function serial<T>(fn: () => Promise<T>): Promise<T> {
+  const run = deskQueue.then(fn, fn);
+  deskQueue = run.catch(() => {});
+  return run;
+}
+
+export function purchaseEntry(p: PurchaseInput) {
+  return serial(() => purchaseEntryNow(p));
+}
+
+async function purchaseEntryNow(p: PurchaseInput) {
+  if (!getMember(p.memberId)) throw new ChainError("member not found");
+  if (!/^[A-Za-z0-9-]{3,40}$/.test(p.batchId)) throw new ChainError("batch ID: 3-40 letters, digits or dashes");
+  if (!(p.qtyKg > 0) || !(p.pricePerKg > 0)) throw new ChainError("quantity and price must be positive");
+  const ledger = await contract("OilseedValueChain");
+  const [exists] = (await ledger.getFunction("verifyFarmer")(farmerDID(p.memberId))) as [boolean];
+  if (!exists) throw new ChainError("FarmerNotRegistered: verify and register the farmer in step 1 first");
+  const prior = await ledger.queryFilter(ledger.filters.OwnershipTransfer(h(p.batchId)), need().deployBlock);
+  if (prior.length) throw new ChainError(`batch ${p.batchId} is already on the ledger`);
+  const rec = purchaseRecord(p);
+  const tx = await send("OilseedValueChain", "fpo", "fpoPurchase", [h(p.batchId), rec.record.farmerDID, rec.cid]);
+  return { tx, ...rec, batchHash: h(p.batchId) };
+}
+
+function creditProfile(memberId: string) {
+  const m = getMember(memberId)!;
+  const credit = DATA.credit.filter((c) => c.memberId === memberId);
+  const cult = DATA.cultivation.filter((c) => c.memberId === memberId);
+  const yieldQha = cult.length ? cult.reduce((s, c) => s + c.yieldQha, 0) / cult.length : 0;
+  const yieldKgAcre = Math.round((yieldQha * 100) / HA_TO_ACRE);
+  // Yield index: the member's yield against the district yield for the same crops (100 = district level).
+  const ratios = cult.map((c) => {
+    const d = DATA.yieldSummary.find((y) => y.crop === c.crop && y.season === c.season);
+    return d && d.districtYieldQha ? c.yieldQha / d.districtYieldQha : 1;
+  });
+  const yieldIndex = Math.round(100 * (ratios.length ? ratios.reduce((a, b) => a + b, 0) / ratios.length : 1));
+  const years = credit.map((c) => Math.max(1, new Date().getFullYear() - new Date(c.sanctioned).getFullYear() || 1));
+  // KCC is renewed every year: drawn = limit × years on the books; repaid = drawn − outstanding.
+  const limit = credit.reduce((s, c, i) => s + c.limit * years[i], 0);
+  const outstanding = credit.reduce((s, c) => s + c.outstanding, 0);
+  const onTime = credit.reduce((s, c, i) => s + (c.status === "Regular" ? years[i] : Math.max(0, years[i] - 1)), 0);
+  const late = credit.filter((c) => c.status === "SMA-1").length;
+  const defaults = credit.filter((c) => c.status === "Overdue").length;
+  const repaidShare = limit ? Math.max(0, Math.min(1, (limit - outstanding) / limit)) : 0;
+  let trust = 5 + Math.min(3, onTime) - late - 2 * defaults + (yieldIndex >= 100 ? 1 : 0) + (m.pmfby === "Yes" ? 1 : 0);
+  trust = Math.max(1, Math.min(10, trust));
+  const incentive = Math.max(0, Math.min(100, Math.round(trust * 7 + (m.landHa < 1 ? 20 : m.landHa < 2 ? 12 : 5) + (m.gender === "Female" ? 8 : 0))));
+  const now = BigInt(Math.floor(Date.now() / 1000));
+  const crop = m.crops.split(",")[0]?.trim() ?? "";
+  return {
+    view: {
+      trustMetric: trust, incentiveScore: incentive, avgYieldKgPerAcre: yieldKgAcre, yieldIndex,
+      totalDisbursed: limit, totalRepaid: Math.round(limit * repaidShare), onTime, late, defaults,
+      stateCode: 9, districtCode: 162, cropCluster: crop,
+    },
+    tuple: [
+      farmerDID(memberId), 9, 162, Number(BigInt(h(crop)) % BigInt(1000)),
+      BigInt(yieldKgAcre), BigInt(yieldIndex),
+      BigInt(limit) * BigInt(100), BigInt(Math.round(limit * repaidShare)) * BigInt(100),
+      onTime, late, defaults, trust, incentive, now, now,
+    ],
+  };
+}
+
+async function readCredit(did: string) {
+  const nft = await contract("FarmerCreditNFT");
+  const tokenId = Number(await nft.getFunction("farmerDIDToTokenId")(did));
+  if (!tokenId) return null;
+  const p = (await nft.getFunction("getCreditProfileByDID")(did)) as unknown as bigint[] & Record<string, bigint>;
+  const owner = (await nft.getFunction("ownerOf")(tokenId)) as string;
+  return {
+    tokenId, owner, contract: need().contracts.FarmerCreditNFT.address,
+    stateCode: Number(p.stateCode), districtCode: Number(p.districtCode),
+    avgYieldKgPerAcre: Number(p.avgYieldKgPerAcre), yieldIndex: Number(p.AvgSeasonYieldIndex),
+    totalDisbursed: Number(p.totalDisbursed) / 100, totalRepaid: Number(p.totalRepaid) / 100,
+    onTime: Number(p.onTimeRepayments), late: Number(p.lateRepayments), defaults: Number(p.defaults),
+    trustMetric: Number(p.trustMetric), incentiveScore: Number(p.incentiveScore),
+    updated: Number(p.lastUpdated) * 1000,
+  };
+}
+
+export async function creditCard(memberId: string) {
+  return readCredit(farmerDID(memberId));
+}
+
+export function mintCredit(memberId: string) {
+  return serial(() => mintCreditNow(memberId));
+}
+
+async function mintCreditNow(memberId: string) {
+  if (!getMember(memberId)) throw new ChainError("member not found");
+  const did = farmerDID(memberId);
+  if (await readCredit(did)) throw new ChainError("ProfileAlreadyExists: this farmer already holds a credit NFT");
+  const { tuple } = creditProfile(memberId);
+  // The farmer's wallet: an address derived from the DID (the FPO holds custody).
+  const recipient = ethers.getAddress("0x" + did.slice(-40));
+  let lastErr: unknown;
+  // Token IDs are drawn from a small range in the contract; on a collision, retry in the next block.
+  for (let attempt = 0; attempt < 8; attempt++) {
+    try {
+      const tx = await send("FarmerCreditNFT", "fpo", "mintCreditProfile", [recipient, tuple, `kisansetu://credit/${did}`]);
+      return { tx, card: await readCredit(did) };
+    } catch (e) {
+      lastErr = e;
+      if (e instanceof ChainError && /ProfileAlreadyExists|Unauthorized|Invalid/.test(e.message)) throw e;
+      await new Promise((r) => setTimeout(r, 1100));
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new ChainError("mint failed");
+}
+
+export function creditPreview(memberId: string) {
+  if (!getMember(memberId)) return null;
+  return creditProfile(memberId).view;
 }

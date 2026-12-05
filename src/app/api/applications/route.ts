@@ -3,9 +3,8 @@ import { sendRealSms } from "@/lib/textbee";
 import { getFarmer, getFarmers, newId } from "@/lib/data";
 import { db, COL } from "@/lib/firestore";
 import { getScheme } from "@/lib/schemes";
-import { dispatchCall } from "@/lib/notify";
 import { anchorApproval } from "@/lib/chain";
-import { LANG_LABELS, type Application, type Farmer } from "@/lib/types";
+import { type Application, type Farmer } from "@/lib/types";
 
 // Scheme applications — the thread that ties the three dashboards together:
 //   FPO applies on a farmer's behalf  →  Government sees & approves  →
@@ -108,24 +107,14 @@ export async function PATCH(req: NextRequest) {
     // Inbox first; the same text goes through the SMS gateway when a +91 number is on record.
     const gw = /^\+91\d{10}$/.test(farmer.phone ?? "") ? await sendRealSms(farmer.phone, body) : null;
     delivery = gw?.status === "sent" ? "sms + gateway" : "sms";
-  } else if (notify === "call" && !farmer.phone) {
-    delivery = "call needs a registered phone number";
   } else if (notify === "call") {
-    const result = await dispatchCall({
-      phone: farmer.phone,
-      title: `Scheme approved: ${scheme.name}`,
-      area: farmer.village,
-      farmerName: farmer.name,
-      lang: LANG_LABELS[farmer.lang],
-      schemeName: scheme.name,
-      message:
-        `${farmer.name}, you are eligible for ${scheme.name} and your application has been approved. ${scheme.benefit} ` +
-        `To avail the benefits, visit your block agriculture office or FPO office with your Aadhaar card, ` +
-        `bank passbook and land records. This is a free government service — never pay any agent, ` +
-        `and never share OTP or bank details.`,
-    });
-    delivery = result.status === "sent" ? "call" : `call queued (${result.reason})`;
+    // The call itself rings on the farmer's screen (/farmer?incoming=<appId>), where
+    // Kisan Mitra delivers the approval by voice (api/voice → agent.py notify mode).
+    delivery = "call";
   }
 
-  return NextResponse.json({ ok: true, delivery, ledger });
+  return NextResponse.json({
+    ok: true, delivery, ledger,
+    farmerUrl: `/farmer?id=${farmer.id}${notify === "call" ? `&incoming=${app.id}` : notify === "sms" ? "&sms=1" : ""}`,
+  });
 }

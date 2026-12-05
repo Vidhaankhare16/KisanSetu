@@ -9,6 +9,8 @@ import { ChatPanel } from "@/components/farmer/ChatPanel";
 import { CropPlanner } from "@/components/CropPlanner";
 import { SchemeChecker } from "@/components/SchemeChecker";
 import { SmsInbox } from "@/components/SmsInbox";
+import { IncomingCall } from "@/components/IncomingCall";
+import type { CallSpec } from "@/components/LiveCall";
 import { useI18n } from "@/lib/i18n";
 
 const LS_KEY = "kisansetu.activeFarmer";
@@ -25,6 +27,9 @@ export default function FarmerPage() {
   const [activeId, setActiveId] = useState<string>("");
   const [tab, setTab] = useState<Tab>("assistant");
   const [apps, setApps] = useState<Application[]>([]);
+  // ?sms=1 opens the inbox on the new message; ?incoming=<appId>|weather rings the phone.
+  const [smsOpen, setSmsOpen] = useState(false);
+  const [incoming, setIncoming] = useState<CallSpec | null>(null);
   // Chat language follows the global header language switcher.
   const { lang, t } = useI18n();
 
@@ -38,6 +43,15 @@ export default function FarmerPage() {
       if (initial) {
         setActiveId(initial.id);
         if (fromUrl === initial.id) localStorage.setItem(LS_KEY, initial.id);
+        const q = new URLSearchParams(window.location.search);
+        const inc = q.get("incoming");
+        if (q.get("sms") === "1") setSmsOpen(true);
+        if (inc) {
+          setTimeout(() => setIncoming(
+            inc === "weather" ? { kind: "weather", farmerId: initial.id } : { kind: "scheme", farmerId: initial.id, appId: inc },
+          ), 900);
+        }
+        if (inc || q.get("sms")) window.history.replaceState(null, "", `/farmer?id=${initial.id}`);
       }
     });
   }, []);
@@ -81,7 +95,7 @@ export default function FarmerPage() {
           ))}
         </nav>
         <div className="flex items-center gap-2 sm:ml-auto">
-          <SmsInbox farmer={farmer} />
+          <SmsInbox key={farmer.id} farmer={farmer} autoOpen={smsOpen} />
           <select
             value={activeId}
             onChange={(e) => pick(e.target.value)}
@@ -94,6 +108,8 @@ export default function FarmerPage() {
           </select>
         </div>
       </div>
+
+      {incoming && <IncomingCall call={incoming} onDone={() => setIncoming(null)} />}
 
       {tab === "assistant" && <ChatPanel key={farmer.id} farmer={farmer} lang={lang} />}
       {tab === "crops" && <CropPlanner key={farmer.id} farmer={farmer} createdBy="farmer" showWeather />}

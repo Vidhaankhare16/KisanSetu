@@ -9,7 +9,7 @@ Team: Vidhaan Khare (lead), Divjot Singh Gulati, Suyash Srivastava, Aishita Kuma
 
 ## The walkthrough: seven steps, one bar
 
-The app has one numbered step bar and a **Next** button on every page. **Talk to Kisan Mitra** (bottom right) works on every page.
+The app has one numbered step bar and a **Next** button on every page. **Talk to Kisan Mitra** (bottom right) opens a full-screen live voice conversation on every page, with live captions.
 
 | Step | Page | What it shows |
 |---|---|---|
@@ -17,9 +17,9 @@ The app has one numbered step bar and a **Next** button on every page. **Talk to
 | 2. Kisan Mitra | `/farmer` | Chat by text, photo or voice in any language, answered by Gemini using the farmer's own records (soil health card, crops, irrigation, credit, insurance). |
 | 3. FPO insights | `/fpo/insights` | The FPO's 19 registers turned into answers: members without crop insurance, unpaid produce lots, stressed KCC loans, contradictory records, with a Gemini brief. |
 | 4. Apply | `/fpo` | The rules engine shows each member's eligible schemes; the FPO applies on their behalf. |
-| 5. Approve | `/gov` | The officer approves. The approval is anchored on the ledger (EntitlementRegistry) and the farmer gets a Hindi + English SMS carrying the ledger reference. |
-| 6. Ledger | `/fpo/ledger` | Farmer registration under a keyed-hash DID (HMAC-SHA256), FPO purchases, lot storage and dispatch, as transactions on the EVM ledger. Every hash, block and gas figure is read from the chain. |
-| 7. Alerts | `/fpo/alerts` | Live 7-day forecast for all 20 villages, warning rules, a Gemini-drafted SMS in Hindi and English, sent to every active member in those villages. |
+| 5. Approve | `/gov` | The officer approves. The approval is anchored on the ledger (EntitlementRegistry). **Approve & SMS** opens the farmer's screen with the Hindi + English SMS (carrying the ledger reference); **Approve & Call** opens the farmer's screen with an incoming call, and Kisan Mitra explains the approved scheme by voice. |
+| 6. Ledger | `/fpo/ledger` | FPO purchase desk: 1. farmer verification by keyed-hash DID (HMAC-SHA256), 2. purchase entry (batch, growing method, crop, quantity, price, transport, cost breakdown; the record's SHA-256 goes on-chain), 3. transaction receipt with QR, 4. farmer credit NFT minted from KCC and yield records. Below it, lot storage and dispatch and recent activity. Every hash, block and gas figure is read from the chain. |
+| 7. Alerts | `/fpo/alerts` | Live 7-day forecast for all 20 villages, warning rules, a Gemini-drafted SMS in Hindi and English, sent to every active member in those villages. After sending, open a member's SMS or call them: Kisan Mitra reads out the weather advisory. |
 
 ## Architecture
 
@@ -27,7 +27,7 @@ The app has one numbered step bar and a **Next** button on every page. **Talk to
 |---|---|---|
 | `kisansetu-platform` | this repo (`Dockerfile`, `start.sh`) | Next.js 16 web app **and** a Hardhat EVM node in the same container. On boot it starts the node, deploys the contracts (`chain/scripts/deploy.js`) and starts the app. |
 | `kisansetu-planner` | season simulator repo | Step 1, shown inside the platform. |
-| `kisan-voice` | `voice-agent/` | LiveKit worker running Kisan Mitra on the Gemini Live model. Browser conversations load the FPO's records (and the selected member's) from `GET /api/voice/context`. The same agent powers the phone line, built and tested on a real Indian number, answering in about 4.7 s. |
+| `kisan-voice` | `voice-agent/` | LiveKit worker running Kisan Mitra on the Gemini Live model. Browser conversations load the FPO's records (and the selected member's) from `GET /api/voice/context`. Calls to a farmer (scheme approval, weather advisory) use the notify mode with the briefing from `src/lib/callBrief.ts`. The same agent powers the phone line, built and tested on a real Indian number, answering in about 4.7 s. |
 
 - **AI:** Gemini 3 Flash on Vertex AI (text, insights, translation, alert drafting); Gemini Live (`gemini-live-2.5-flash-native-audio`) on Vertex AI for voice.
 - **Ledger contracts** (`chain/contracts`): `OilseedValueChain` (8-stage supply chain, role bitmap, commit–reveal AI scores), `FarmerCreditNFT` (ERC-721 credit profile), `EntitlementRegistry` (scheme approval anchors). Only hashes go on-chain. `cd chain && npx hardhat test` runs the 16 contract tests.
@@ -40,7 +40,8 @@ src/app/(dash)/        plan, farmer, fpo (+ insights, ledger, alerts), gov pages
 src/app/api/           applications, ledger, alerts, chat, insights, voice, sms, …
 src/lib/               chain.ts (contracts), malihabad.ts (dataset), memberContext.ts,
                        voiceBrief.ts, alerts.ts, schemes.ts (rules engine), gemini.ts
-src/components/        AppShell (step bar), VoiceDock, LedgerConsole, AlertConsole, …
+src/components/        AppShell (step bar), LiveCall + VoiceDock (voice), IncomingCall,
+                       PurchaseDesk + LedgerConsole (ledger), AlertConsole, SmsInbox, …
 chain/                 Hardhat project: contracts, tests, deploy script
 voice-agent/           LiveKit + Gemini Live worker (Python)
 ```
